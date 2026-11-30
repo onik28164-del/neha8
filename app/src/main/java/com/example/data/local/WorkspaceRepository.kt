@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 class WorkspaceRepository(
     private val macroDao: VoiceMacroDao,
@@ -8,7 +9,8 @@ class WorkspaceRepository(
     private val voiceNoteDao: VoiceNoteDao,
     private val journalDao: TradingJournalDao,
     private val watchlistDao: WatchlistNoteDao,
-    private val templateDao: PromptTemplateDao
+    private val templateDao: PromptTemplateDao,
+    private val verificationDao: VerificationCheckDao? = null
 ) {
     val macrosFlow: Flow<List<VoiceMacroEntity>> = macroDao.observeAll()
     val remindersFlow: Flow<List<SmartReminderEntity>> = reminderDao.observeAll()
@@ -16,6 +18,8 @@ class WorkspaceRepository(
     val tradingJournalFlow: Flow<List<TradingJournalEntity>> = journalDao.observeAll()
     val watchlistNotesFlow: Flow<List<WatchlistNoteEntity>> = watchlistDao.observeAll()
     val promptTemplatesFlow: Flow<List<PromptTemplateEntity>> = templateDao.observeAll()
+    val verificationChecksFlow: Flow<List<VerificationCheckEntity>> =
+        verificationDao?.observeAll() ?: emptyFlow()
 
     suspend fun ensureDefaultsSeeded() {
         if (macroDao.getAll().isEmpty()) {
@@ -155,4 +159,16 @@ class WorkspaceRepository(
     }
 
     suspend fun deleteTemplate(id: Long) = templateDao.deleteById(id)
+
+    suspend fun saveVerificationCheck(entity: VerificationCheckEntity): Long {
+        return verificationDao?.insert(entity) ?: 0L
+    }
+
+    suspend fun deleteVerificationCheck(id: Long) {
+        verificationDao?.deleteById(id)
+    }
+
+    suspend fun clearVerificationChecks() {
+        verificationDao?.clearAll()
+    }
 }

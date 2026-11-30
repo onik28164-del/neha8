@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -30,8 +31,8 @@ import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CosmicCard
 import com.example.ui.theme.CosmicCardBorder
 import com.example.ui.theme.CosmicObsidian
-import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.RosePrimary
+import com.example.ui.theme.StaticThemeTokens
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
@@ -57,7 +58,7 @@ object OfficialApiLinks {
             subtitle = "elevenlabs.io/app/settings/api-keys",
             url = ELEVENLABS_API_KEYS,
             badgeLabel = "Get Key",
-            accentColor = RosePrimary,
+            accentColor = StaticThemeTokens.ElectricBlue,
             testTag = "directory_link_elevenlabs"
         ),
         ApiPortalLink(
@@ -65,7 +66,7 @@ object OfficialApiLinks {
             subtitle = "elevenlabs.io/app/voice-library",
             url = ELEVENLABS_VOICE_LIBRARY,
             badgeLabel = "Voices",
-            accentColor = CoralAccent,
+            accentColor = StaticThemeTokens.ElectricPurple,
             testTag = "directory_link_elevenlabs_voices"
         ),
         ApiPortalLink(
@@ -73,7 +74,7 @@ object OfficialApiLinks {
             subtitle = "aistudio.google.com/app/apikey",
             url = GEMINI_API_KEYS,
             badgeLabel = "Get Key",
-            accentColor = EmeraldGlow,
+            accentColor = StaticThemeTokens.ElectricCyan,
             testTag = "directory_link_gemini"
         ),
         ApiPortalLink(
@@ -81,7 +82,7 @@ object OfficialApiLinks {
             subtitle = "ai.google.dev/gemini-api/docs/models",
             url = GEMINI_MODELS_DOCS,
             badgeLabel = "Docs",
-            accentColor = CoralAccent,
+            accentColor = StaticThemeTokens.ElectricPurple,
             testTag = "directory_link_gemini_docs"
         ),
         ApiPortalLink(
@@ -89,7 +90,7 @@ object OfficialApiLinks {
             subtitle = "finance.yahoo.com",
             url = YAHOO_FINANCE_MARKET,
             badgeLabel = "Open",
-            accentColor = EmeraldGlow,
+            accentColor = StaticThemeTokens.MintEmerald,
             testTag = "directory_link_market"
         )
     )
@@ -99,11 +100,12 @@ object OfficialApiLinks {
 fun ApiExternalLinkPill(
     label: String,
     url: String,
-    accentColor: Color = CoralAccent,
+    accentColor: Color = Color.Unspecified,
     testTag: String,
     onOpenFailed: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val resolvedAccent = accentColor.takeOrElse { CoralAccent }
     val uriHandler = LocalUriHandler.current
     Surface(
         onClick = {
@@ -111,8 +113,8 @@ fun ApiExternalLinkPill(
                 .onFailure { onOpenFailed("Could not open link: $url") }
         },
         shape = RoundedCornerShape(50),
-        color = accentColor.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
+        color = resolvedAccent.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, resolvedAccent.copy(alpha = 0.7f)),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag(testTag)
@@ -125,13 +127,13 @@ fun ApiExternalLinkPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = accentColor,
+                color = resolvedAccent,
                 maxLines = 1
             )
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = "Open $label",
-                tint = accentColor,
+                tint = resolvedAccent,
                 modifier = Modifier.size(14.dp)
             )
         }
@@ -142,11 +144,12 @@ fun ApiExternalLinkPill(
 fun InlineApiLinkRow(
     label: String,
     url: String,
-    accentColor: Color = CoralAccent,
+    accentColor: Color = Color.Unspecified,
     testTag: String,
     onOpenFailed: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val resolvedAccent = accentColor.takeOrElse { CoralAccent }
     val uriHandler = LocalUriHandler.current
     Surface(
         onClick = {
@@ -155,7 +158,7 @@ fun InlineApiLinkRow(
         },
         shape = RoundedCornerShape(12.dp),
         color = CosmicObsidian.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
+        border = BorderStroke(1.dp, resolvedAccent.copy(alpha = 0.28f)),
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -171,7 +174,7 @@ fun InlineApiLinkRow(
             Icon(
                 imageVector = Icons.Filled.Link,
                 contentDescription = null,
-                tint = accentColor,
+                tint = resolvedAccent,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -185,7 +188,7 @@ fun InlineApiLinkRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = "Open $label",
-                tint = accentColor,
+                tint = resolvedAccent,
                 modifier = Modifier.size(15.dp)
             )
         }

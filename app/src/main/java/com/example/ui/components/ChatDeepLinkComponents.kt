@@ -197,6 +197,7 @@ private fun iconForKind(kind: DeepLinkKind): ImageVector = when (kind) {
     DeepLinkKind.INSTAGRAM, DeepLinkKind.FACEBOOK -> Icons.Filled.Launch
 }
 
+@Composable
 private fun accentColorForKind(kind: DeepLinkKind): Color = when (kind) {
     DeepLinkKind.WHATSAPP -> EmeraldGlow
     DeepLinkKind.YOUTUBE, DeepLinkKind.YOUTUBE_MUSIC -> RosePrimary

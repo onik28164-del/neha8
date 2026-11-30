@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.remote.firestore.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -74,7 +75,7 @@ data class ElevenLabsConfig(
 
 data class GeminiConfig(
     val apiKey: String = "",
-    val modelId: String = "gemini-2.5-flash",
+    val modelId: String = DefaultVoices.DEFAULT_GEMINI_MODEL,
     val isConnected: Boolean = false,
     val statusMessage: String = "Not tested yet"
 )
@@ -95,28 +96,122 @@ data class AssistantPreferences(
     val incomingCallVoiceConfirm: Boolean = true,
     val useDeviceTtsFallback: Boolean = true,
     val smartModelRoutingEnabled: Boolean = true,
-    val fastModelId: String = "gemini-2.5-flash-lite",
-    val reasoningModelId: String = "gemini-2.5-pro",
+    val fastModelId: String = DefaultVoices.DEFAULT_FAST_GEMINI_MODEL,
+    val reasoningModelId: String = DefaultVoices.DEFAULT_REASONING_GEMINI_MODEL,
     val privateNoMemoryMode: Boolean = false,
     val batterySaverMode: Boolean = false,
-    val dataSaverMode: Boolean = false
+    val dataSaverMode: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val voiceVolume: Float = 1.0f,
+    val preferredVoiceGender: String = "All",
+    val notificationsEnabled: Boolean = true,
+    val vibrationFeedbackEnabled: Boolean = true,
+    val smartKeyboardHelperEnabled: Boolean = true,
+    val cloudSyncEnabled: Boolean = true
 )
 
 data class ElevenLabsVoicePreset(
     val voiceId: String,
     val displayName: String,
-    val category: String = "Premade"
+    val category: String = "Premade",
+    val gender: String = "Neutral",
+    val styleTag: String = "Conversational"
+)
+
+data class GeminiModelOption(
+    val modelId: String,
+    val title: String,
+    val tierLabel: String
 )
 
 object DefaultVoices {
+    const val DEFAULT_GEMINI_MODEL = "models/gemini-3.5-flash-lite"
+    const val DEFAULT_FAST_GEMINI_MODEL = "models/gemini-3.5-flash-lite"
+    const val DEFAULT_REASONING_GEMINI_MODEL = "gemini-2.5-pro"
+
+    private val deprecatedModels = setOf(
+        "gemini-2.5-flash-lite",
+        "models/gemini-2.5-flash-lite",
+        "gemini-1.5-flash",
+        "models/gemini-1.5-flash",
+        "gemini-1.5-pro",
+        "models/gemini-1.5-pro"
+    )
+
+    fun normalizeGeminiModelId(raw: String?, fallback: String = DEFAULT_GEMINI_MODEL): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return fallback
+        return if (trimmed.lowercase() in deprecatedModels) {
+            DEFAULT_GEMINI_MODEL
+        } else {
+            trimmed
+        }
+    }
+
     val presets = listOf(
-        ElevenLabsVoicePreset("21m00Tcm4TlvDq8ikWAM", "Rachel (Female • Warm)"),
-        ElevenLabsVoicePreset("EXAVITQu4vr4xnSDxMaL", "Sarah (Female • Soft)"),
-        ElevenLabsVoicePreset("9BWtsMINqrJLrRacOk9x", "Aria (Female • Expressive)"),
-        ElevenLabsVoicePreset("pNInz6obpgDQGcFmaJgB", "Adam (Male • Deep)"),
-        ElevenLabsVoicePreset("ErXwobaYiN019PkySvjV", "Antoni (Male • Polite)"),
-        ElevenLabsVoicePreset("IKne3meq5aSn9XLyUdCD", "Charlie (Male • Natural)"),
-        ElevenLabsVoicePreset("Xb7hH8MSUJpSbSDYk0k2", "Alice (Female • Clear)")
+        ElevenLabsVoicePreset(
+            voiceId = "21m00Tcm4TlvDq8ikWAM",
+            displayName = "Rachel (Female • Warm & Natural)",
+            category = "Premade",
+            gender = "Female",
+            styleTag = "Warm, Conversational"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "IKne3meq5aSn9XLyUdCD",
+            displayName = "Charlie (Male • Calm & Conversational)",
+            category = "Premade",
+            gender = "Male",
+            styleTag = "Calm, Clear"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "TX3LPaxmHKxFdv7VOQHJ",
+            displayName = "Liam (Male • Natural & Friendly)",
+            category = "Premade",
+            gender = "Male",
+            styleTag = "Natural, Conversational"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "ErXwobaYiN019PkySvjV",
+            displayName = "Antoni (Male • Clear & Polite)",
+            category = "Premade",
+            gender = "Male",
+            styleTag = "Clear, Polite"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "pNInz6obpgDQGcFmaJgB",
+            displayName = "Adam (Male • Deep & Steady)",
+            category = "Premade",
+            gender = "Male",
+            styleTag = "Deep, Narration"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "onwK4e9ZLuTAKqWW03F9",
+            displayName = "Daniel (Male • Crisp Studio)",
+            category = "Premade",
+            gender = "Male",
+            styleTag = "Crisp, Steady"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "EXAVITQu4vr4xnSDxMaL",
+            displayName = "Sarah (Female • Soft & Calm)",
+            category = "Premade",
+            gender = "Female",
+            styleTag = "Soft, Gentle"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "9BWtsMINqrJLrRacOk9x",
+            displayName = "Aria (Female • Expressive)",
+            category = "Premade",
+            gender = "Female",
+            styleTag = "Expressive, Bright"
+        ),
+        ElevenLabsVoicePreset(
+            voiceId = "Xb7hH8MSUJpSbSDYk0k2",
+            displayName = "Alice (Female • Clear & Crisp)",
+            category = "Premade",
+            gender = "Female",
+            styleTag = "Clear, News"
+        )
     )
 
     val elevenLabsModels = listOf(
@@ -125,12 +220,15 @@ object DefaultVoices {
         "eleven_turbo_v2_5"
     )
 
-    val geminiModels = listOf(
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash"
+    val geminiModelOptions = listOf(
+        GeminiModelOption("models/gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Fast Default"),
+        GeminiModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Flagship Built-In"),
+        GeminiModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Balanced Multimodal"),
+        GeminiModelOption("gemini-2.5-pro", "Gemini 2.5 Pro", "Deep Reasoning"),
+        GeminiModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Lightweight Backup")
     )
+
+    val geminiModels = geminiModelOptions.map { it.modelId }
 }
 
 class ApiSettingsRepository(private val context: Context) {
@@ -173,6 +271,13 @@ class ApiSettingsRepository(private val context: Context) {
         val PRIVATE_NO_MEMORY_MODE = booleanPreferencesKey("private_no_memory_mode")
         val BATTERY_SAVER_MODE = booleanPreferencesKey("battery_saver_mode")
         val DATA_SAVER_MODE = booleanPreferencesKey("data_saver_mode")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val VOICE_VOLUME = floatPreferencesKey("voice_volume")
+        val PREFERRED_VOICE_GENDER = stringPreferencesKey("preferred_voice_gender")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val VIBRATION_FEEDBACK = booleanPreferencesKey("vibration_feedback")
+        val SMART_KEYBOARD_HELPER = booleanPreferencesKey("smart_keyboard_helper")
+        val CLOUD_SYNC_ENABLED = booleanPreferencesKey("cloud_sync_enabled")
     }
 
     private val safeDataFlow: Flow<Preferences> = context.settingsDataStore.data.catch { err ->
@@ -201,7 +306,10 @@ class ApiSettingsRepository(private val context: Context) {
     val geminiConfigFlow: Flow<GeminiConfig> = safeDataFlow.map { prefs ->
         GeminiConfig(
             apiKey = getGeminiApiKey(),
-            modelId = prefs[PrefKeys.GEMINI_MODEL_ID] ?: "gemini-2.5-flash",
+            modelId = DefaultVoices.normalizeGeminiModelId(
+                prefs[PrefKeys.GEMINI_MODEL_ID],
+                DefaultVoices.DEFAULT_GEMINI_MODEL
+            ),
             isConnected = prefs[PrefKeys.GEMINI_CONNECTED] ?: false,
             statusMessage = prefs[PrefKeys.GEMINI_STATUS] ?: "Not configured"
         )
@@ -232,11 +340,24 @@ class ApiSettingsRepository(private val context: Context) {
             incomingCallVoiceConfirm = prefs[PrefKeys.INCOMING_CALL_VOICE_CONFIRM] ?: true,
             useDeviceTtsFallback = prefs[PrefKeys.USE_DEVICE_TTS_FALLBACK] ?: true,
             smartModelRoutingEnabled = prefs[PrefKeys.SMART_MODEL_ROUTING] ?: true,
-            fastModelId = prefs[PrefKeys.FAST_MODEL_ID] ?: "gemini-2.5-flash-lite",
-            reasoningModelId = prefs[PrefKeys.REASONING_MODEL_ID] ?: "gemini-2.5-pro",
+            fastModelId = DefaultVoices.normalizeGeminiModelId(
+                prefs[PrefKeys.FAST_MODEL_ID],
+                DefaultVoices.DEFAULT_FAST_GEMINI_MODEL
+            ),
+            reasoningModelId = DefaultVoices.normalizeGeminiModelId(
+                prefs[PrefKeys.REASONING_MODEL_ID],
+                DefaultVoices.DEFAULT_REASONING_GEMINI_MODEL
+            ),
             privateNoMemoryMode = prefs[PrefKeys.PRIVATE_NO_MEMORY_MODE] ?: false,
             batterySaverMode = prefs[PrefKeys.BATTERY_SAVER_MODE] ?: false,
-            dataSaverMode = prefs[PrefKeys.DATA_SAVER_MODE] ?: false
+            dataSaverMode = prefs[PrefKeys.DATA_SAVER_MODE] ?: false,
+            themeMode = AppThemeMode.safeParse(prefs[PrefKeys.THEME_MODE]),
+            voiceVolume = (prefs[PrefKeys.VOICE_VOLUME] ?: 1.0f).coerceIn(0.0f, 1.0f),
+            preferredVoiceGender = prefs[PrefKeys.PREFERRED_VOICE_GENDER] ?: "All",
+            notificationsEnabled = prefs[PrefKeys.NOTIFICATIONS_ENABLED] ?: true,
+            vibrationFeedbackEnabled = prefs[PrefKeys.VIBRATION_FEEDBACK] ?: true,
+            smartKeyboardHelperEnabled = prefs[PrefKeys.SMART_KEYBOARD_HELPER] ?: true,
+            cloudSyncEnabled = prefs[PrefKeys.CLOUD_SYNC_ENABLED] ?: true
         )
     }
 
@@ -277,7 +398,10 @@ class ApiSettingsRepository(private val context: Context) {
     ) {
         securePrefs.edit().putString(SecureKeys.GEMINI_API_KEY, crypto.encrypt(apiKey.trim())).commit()
         context.settingsDataStore.edit { prefs ->
-            prefs[PrefKeys.GEMINI_MODEL_ID] = modelId.trim().ifBlank { "gemini-2.5-flash" }
+            prefs[PrefKeys.GEMINI_MODEL_ID] = DefaultVoices.normalizeGeminiModelId(
+                modelId,
+                DefaultVoices.DEFAULT_GEMINI_MODEL
+            )
             if (isConnected != null) prefs[PrefKeys.GEMINI_CONNECTED] = isConnected
             if (statusMessage != null) prefs[PrefKeys.GEMINI_STATUS] = statusMessage
         }
@@ -313,6 +437,13 @@ class ApiSettingsRepository(private val context: Context) {
             prefs[PrefKeys.PRIVATE_NO_MEMORY_MODE] = updated.privateNoMemoryMode
             prefs[PrefKeys.BATTERY_SAVER_MODE] = updated.batterySaverMode
             prefs[PrefKeys.DATA_SAVER_MODE] = updated.dataSaverMode
+            prefs[PrefKeys.THEME_MODE] = updated.themeMode.name
+            prefs[PrefKeys.VOICE_VOLUME] = updated.voiceVolume.coerceIn(0.0f, 1.0f)
+            prefs[PrefKeys.PREFERRED_VOICE_GENDER] = updated.preferredVoiceGender
+            prefs[PrefKeys.NOTIFICATIONS_ENABLED] = updated.notificationsEnabled
+            prefs[PrefKeys.VIBRATION_FEEDBACK] = updated.vibrationFeedbackEnabled
+            prefs[PrefKeys.SMART_KEYBOARD_HELPER] = updated.smartKeyboardHelperEnabled
+            prefs[PrefKeys.CLOUD_SYNC_ENABLED] = updated.cloudSyncEnabled
         }
     }
 }

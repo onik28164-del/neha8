@@ -20,11 +20,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import com.example.ui.theme.History
+import com.example.ui.theme.PrivacyTip
 import com.example.ui.theme.Psychology
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +71,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WallpaperScreenScrim
 import com.example.ui.viewmodel.AssistantViewModel
+import com.example.ui.viewmodel.PlatformViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,11 +80,14 @@ import java.util.Locale
 @Composable
 fun MemoryScreen(
     viewModel: AssistantViewModel,
-    onOpenApiSettings: () -> Unit
+    onOpenApiSettings: () -> Unit,
+    platformVm: PlatformViewModel? = null
 ) {
     val memories by viewModel.memories.collectAsStateWithLifecycle()
     val messages by viewModel.allMessages.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val cloudMemories = platformVm?.cloudMemories?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val cloudStatus = platformVm?.statusBanner?.collectAsStateWithLifecycle()?.value
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Long-term Memories, 1 = Conversation History
     var searchQuery by remember { mutableStateOf("") }
@@ -115,7 +121,7 @@ fun MemoryScreen(
                 FloatingActionButton(
                     onClick = { showAddDialog = true },
                     containerColor = RosePrimary,
-                    contentColor = TextPrimary,
+                    contentColor = Color.White,
                     modifier = Modifier.testTag("add_memory_fab")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Add memory")
@@ -224,6 +230,51 @@ fun MemoryScreen(
                         ) {
                             Text("Suggest saving new memories", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                             Switch(checked = prefs.autoSaveMemories, onCheckedChange = viewModel::setAutoSaveMemories)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.PrivacyTip, contentDescription = null, tint = CoralAccent, modifier = Modifier.size(16.dp))
+                                Text("Private No-Memory Mode", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            }
+                            Switch(
+                                checked = prefs.privateNoMemoryMode,
+                                onCheckedChange = { viewModel.togglePrivateNoMemoryMode() },
+                                modifier = Modifier.testTag("memory_private_mode_switch")
+                            )
+                        }
+                        if (platformVm != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Cloud Sync (${cloudMemories.size} saved)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MintSoft
+                                )
+                                OutlinedButton(
+                                    onClick = { platformVm.syncLocalMemoriesToCloud() },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.6f)),
+                                    modifier = Modifier.testTag("memory_cloud_sync_btn")
+                                ) {
+                                    Icon(Icons.Filled.CloudSync, contentDescription = null, tint = MintSoft, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Sync Cloud", color = MintSoft, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (!cloudStatus.isNullOrBlank()) {
+                                Text(cloudStatus, style = MaterialTheme.typography.labelSmall, color = EmeraldGlow)
+                            }
                         }
                     }
                 }
@@ -423,6 +474,7 @@ fun MemoryScreen(
             initialContent = "",
             onConfirm = { cat, content ->
                 viewModel.addManualMemory(cat, content)
+                platformVm?.syncMemoryToCloud(cat, content, "Manual")
                 showAddDialog = false
             },
             onDismiss = { showAddDialog = false }
@@ -486,7 +538,7 @@ private fun MemoryEditorDialog(
             Button(
                 onClick = { onConfirm(category, content) },
                 enabled = content.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = TextPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White)
             ) {
                 Text("Save")
             }

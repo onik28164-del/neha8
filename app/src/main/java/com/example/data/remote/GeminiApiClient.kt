@@ -4,8 +4,12 @@ import android.graphics.Bitmap
 import android.util.Base64
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.MemoryEntity
+import com.example.data.remote.firebase.FirebaseAiService
 import com.example.data.security.AssistantPreferences
+import com.example.data.security.DefaultVoices
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,28 +35,88 @@ data class AssistantAiResponse(
     val uiTarget: String? = null,
     val uiTextInput: String? = null,
     val memoryCategory: String? = null,
-    val memoryContent: String? = null
+    val memoryContent: String? = null,
+    val usedModelId: String = ""
+)
+
+data class AiVerificationReport(
+    val verdict: String, // REAL | LIKELY_FAKE | UNVERIFIED
+    val confidenceLabel: String, // High | Medium | Low
+    val detectedType: String,
+    val redFlags: List<String>,
+    val positiveSignals: List<String>,
+    val reasoning: String,
+    val nextStep: String,
+    val usedModelId: String = ""
 )
 
 class GeminiApiClient {
-    private val client = OkHttpClient.Builder()
+    private val client = NetworkResilience.sharedClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    private fun apiPathModelId(modelId: String): String {
+        return DefaultVoices.normalizeGeminiModelId(modelId, DefaultVoices.DEFAULT_GEMINI_MODEL)
+            .removePrefix("models/")
+            .trim()
+            .ifBlank { DefaultVoices.DEFAULT_GEMINI_MODEL.removePrefix("models/") }
+    }
+
+    private fun buildCandidateModels(primaryModelId: String, extraFallbacks: List<String>): List<String> {
+        val rawList = buildList {
+            add(primaryModelId)
+            addAll(extraFallbacks)
+            add(DefaultVoices.DEFAULT_GEMINI_MODEL)
+            add("gemini-2.5-flash")
+            add("gemini-2.0-flash")
+            add("gemini-2.5-pro")
+        }
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        rawList.forEach { raw ->
+            val pathId = apiPathModelId(raw)
+            if (seen.add(pathId.lowercase())) {
+                result.add(pathId)
+            }
+        }
+        return result
+    }
+
+    private fun shouldTryFallback(httpCode: Int, rawErrorBody: String): Boolean {
+        if (httpCode == 401 || httpCode == 403) return false
+        if (httpCode == 404 || httpCode == 429 || httpCode >= 500) return true
+        if (httpCode == 400) {
+            val lower = rawErrorBody.lowercase()
+            return lower.contains("model") ||
+                lower.contains("not found") ||
+                lower.contains("deprecated") ||
+                lower.contains("supported")
+        }
+        return false
+    }
+
     suspend fun testConnection(apiKey: String, modelId: String): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
-        val cleanModel = modelId.trim().ifBlank { "gemini-2.5-flash" }
+        val pathModel = apiPathModelId(modelId)
         if (cleanKey.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Please enter your Gemini API key."))
+            val probe = FirebaseAiService.generateText(
+                prompt = "Reply with only: OK",
+                modelName = pathModel
+            )
+            return@withContext probe.fold(
+                onSuccess = { Result.success("Connected via Built-In Firebase AI ($pathModel)") },
+                onFailure = { err ->
+                    Result.failure(IllegalStateException(err.localizedMessage ?: "Built-in Firebase AI unavailable."))
+                }
+            )
         }
         try {
             val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel")
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$pathModel")
                 .addHeader("x-goog-api-key", cleanKey)
                 .get()
                 .build()
@@ -60,10 +124,10 @@ class GeminiApiClient {
                 val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) {
                     val json = JSONObject(body)
-                    val displayName = json.optString("displayName", cleanModel)
+                    val displayName = json.optString("displayName", pathModel)
                     Result.success("Connected ($displayName)")
                 } else {
-                    val msg = parseErrorMessage(body, response.code)
+                    val msg = parseErrorMessage(body, response.code, pathModel)
                     Result.failure(IllegalStateException(msg))
                 }
             }
@@ -79,13 +143,63 @@ class GeminiApiClient {
         bitmap: Bitmap?,
         preferences: AssistantPreferences,
         memories: List<MemoryEntity>,
-        recentHistory: List<ChatMessageEntity>
+        recentHistory: List<ChatMessageEntity>,
+        fallbackModels: List<String> = emptyList()
     ): Result<AssistantAiResponse> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
-        val cleanModel = modelId.trim().ifBlank { "gemini-2.5-flash" }
+        val candidateModels = buildCandidateModels(modelId, fallbackModels)
         if (cleanKey.isBlank()) {
+            val systemPrompt = buildSystemInstruction(preferences, memories)
+            val historyPairs = recentHistory.takeLast(10).map { msg ->
+                (if (msg.role == "user") "user" else "model") to msg.chatText
+            }
+            val effectivePrompt = if (userText.isBlank() && bitmap != null) {
+                "Analyze this image in detail: identify objects, describe the scene, and extract any readable text."
+            } else {
+                userText
+            }
+            var lastErr: Throwable? = null
+            for (candidate in candidateModels.take(2)) {
+                val res = FirebaseAiService.generateStructuredAssistantJson(
+                    systemInstruction = systemPrompt,
+                    historyPairs = historyPairs,
+                    userPrompt = effectivePrompt,
+                    bitmap = bitmap,
+                    modelName = candidate
+                )
+                if (res.isSuccess) {
+                    val parsed = runCatching { JSONObject(res.getOrThrow()) }.getOrNull()
+                    if (parsed != null) {
+                        return@withContext Result.success(
+                            AssistantAiResponse(
+                                chatReply = parsed.optString("chat_reply", ""),
+                                speechReply = parsed.optString("speech_reply", parsed.optString("chat_reply", "")),
+                                detectedLanguage = parsed.optNullableString("detected_language"),
+                                intent = parsed.optString("intent", "NONE"),
+                                targetApp = parsed.optNullableString("target_app"),
+                                contactQuery = parsed.optNullableString("contact_query"),
+                                messageBody = parsed.optNullableString("message_body"),
+                                musicAction = parsed.optNullableString("music_action"),
+                                musicQuery = parsed.optNullableString("music_query"),
+                                stockSymbol = parsed.optNullableString("stock_symbol"),
+                                uiAction = parsed.optNullableString("ui_action"),
+                                uiTarget = parsed.optNullableString("ui_target"),
+                                uiTextInput = parsed.optNullableString("ui_text_input"),
+                                memoryCategory = parsed.optNullableString("memory_category"),
+                                memoryContent = parsed.optNullableString("memory_content"),
+                                usedModelId = "firebase-ai/$candidate"
+                            )
+                        )
+                    }
+                } else {
+                    lastErr = res.exceptionOrNull()
+                }
+            }
             return@withContext Result.failure(
-                IllegalStateException("Gemini API key is missing. Open API Settings to add and save your Gemini API key.")
+                IllegalStateException(
+                    lastErr?.localizedMessage
+                        ?: "Built-in AI could not respond right now. Check connection or try again."
+                )
             )
         }
 
@@ -195,52 +309,113 @@ class GeminiApiClient {
                 )
             }
 
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent")
-                .addHeader("x-goog-api-key", cleanKey)
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
+            var lastFailureMessage = "Unable to reach Gemini."
+            for ((idx, pathModel) in candidateModels.withIndex()) {
+                val request = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$pathModel:generateContent")
+                    .addHeader("x-goog-api-key", cleanKey)
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
 
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, response.code)))
-                }
-                val root = JSONObject(body)
-                val candidates = root.optJSONArray("candidates")
-                    ?: return@withContext Result.failure(IllegalStateException("Gemini returned no candidates."))
-                if (candidates.length() == 0) {
-                    return@withContext Result.failure(IllegalStateException("Gemini returned an empty response."))
-                }
-                val text = candidates.getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text")
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        lastFailureMessage = parseErrorMessage(body, response.code, pathModel)
+                        if (shouldTryFallback(response.code, body) && idx < candidateModels.lastIndex) {
+                            return@use
+                        }
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
+                    val root = JSONObject(body)
+                    val candidates = root.optJSONArray("candidates")
+                        ?: run {
+                            lastFailureMessage = "Gemini ($pathModel) returned no candidates."
+                            if (idx < candidateModels.lastIndex) return@use
+                            return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                        }
+                    if (candidates.length() == 0) {
+                        lastFailureMessage = "Gemini ($pathModel) returned an empty response."
+                        if (idx < candidateModels.lastIndex) return@use
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
+                    val text = candidates.getJSONObject(0)
+                        .optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        .orEmpty()
+                    if (text.isBlank()) {
+                        lastFailureMessage = "Gemini ($pathModel) returned empty text."
+                        if (idx < candidateModels.lastIndex) return@use
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
 
-                val parsed = JSONObject(text)
-                Result.success(
-                    AssistantAiResponse(
-                        chatReply = parsed.optString("chat_reply", ""),
-                        speechReply = parsed.optString("speech_reply", parsed.optString("chat_reply", "")),
-                        detectedLanguage = parsed.optNullableString("detected_language"),
-                        intent = parsed.optString("intent", "NONE"),
-                        targetApp = parsed.optNullableString("target_app"),
-                        contactQuery = parsed.optNullableString("contact_query"),
-                        messageBody = parsed.optNullableString("message_body"),
-                        musicAction = parsed.optNullableString("music_action"),
-                        musicQuery = parsed.optNullableString("music_query"),
-                        stockSymbol = parsed.optNullableString("stock_symbol"),
-                        uiAction = parsed.optNullableString("ui_action"),
-                        uiTarget = parsed.optNullableString("ui_target"),
-                        uiTextInput = parsed.optNullableString("ui_text_input"),
-                        memoryCategory = parsed.optNullableString("memory_category"),
-                        memoryContent = parsed.optNullableString("memory_content")
+                    val parsed = JSONObject(text)
+                    return@withContext Result.success(
+                        AssistantAiResponse(
+                            chatReply = parsed.optString("chat_reply", ""),
+                            speechReply = parsed.optString("speech_reply", parsed.optString("chat_reply", "")),
+                            detectedLanguage = parsed.optNullableString("detected_language"),
+                            intent = parsed.optString("intent", "NONE"),
+                            targetApp = parsed.optNullableString("target_app"),
+                            contactQuery = parsed.optNullableString("contact_query"),
+                            messageBody = parsed.optNullableString("message_body"),
+                            musicAction = parsed.optNullableString("music_action"),
+                            musicQuery = parsed.optNullableString("music_query"),
+                            stockSymbol = parsed.optNullableString("stock_symbol"),
+                            uiAction = parsed.optNullableString("ui_action"),
+                            uiTarget = parsed.optNullableString("ui_target"),
+                            uiTextInput = parsed.optNullableString("ui_text_input"),
+                            memoryCategory = parsed.optNullableString("memory_category"),
+                            memoryContent = parsed.optNullableString("memory_content"),
+                            usedModelId = pathModel
+                        )
                     )
-                )
+                }
             }
+            Result.failure(IllegalStateException(lastFailureMessage))
         } catch (e: Exception) {
             Result.failure(IllegalStateException(NetworkResilience.toFriendlyErrorMessage(e, "Gemini")))
+        }
+    }
+
+    fun streamPlainResponse(
+        apiKey: String,
+        modelId: String,
+        systemInstruction: String,
+        prompt: String,
+        bitmap: Bitmap? = null
+    ): Flow<String> {
+        val cleanKey = apiKey.trim()
+        val resolvedModel = apiPathModelId(modelId)
+        return if (cleanKey.isBlank()) {
+            FirebaseAiService.streamTextResponse(
+                prompt = prompt,
+                systemInstruction = "Core identity: You are Nehastyle AI, created by Onik.\n$systemInstruction",
+                modelName = resolvedModel,
+                image = bitmap
+            )
+        } else {
+            flow {
+                val res = generatePlainAnalysis(
+                    apiKey = cleanKey,
+                    modelId = modelId,
+                    systemInstruction = systemInstruction,
+                    prompt = prompt,
+                    bitmap = bitmap
+                )
+                val full = res.getOrThrow()
+                val words = full.split(" ")
+                val chunkBuilder = StringBuilder()
+                words.forEachIndexed { idx, w ->
+                    chunkBuilder.append(w)
+                    if (idx < words.lastIndex) chunkBuilder.append(' ')
+                    if (idx % 4 == 3 || idx == words.lastIndex) {
+                        emit(chunkBuilder.toString())
+                        chunkBuilder.setLength(0)
+                    }
+                }
+            }
         }
     }
 
@@ -250,13 +425,21 @@ class GeminiApiClient {
         systemInstruction: String,
         prompt: String,
         bitmap: Bitmap? = null,
-        bitmaps: List<Bitmap> = emptyList()
+        bitmaps: List<Bitmap> = emptyList(),
+        fallbackModels: List<String> = emptyList()
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
-        val cleanModel = modelId.trim().ifBlank { "gemini-2.5-flash" }
+        val candidateModels = buildCandidateModels(modelId, fallbackModels)
         if (cleanKey.isBlank()) {
-            return@withContext Result.failure(
-                IllegalStateException("Gemini API key is missing. Configure it in API Settings.")
+            val allImages = buildList {
+                if (bitmap != null) add(bitmap)
+                addAll(bitmaps)
+            }
+            return@withContext FirebaseAiService.generateText(
+                prompt = prompt,
+                systemInstruction = "Core identity: You are Nehastyle AI, created by your boss Onik.\n$systemInstruction",
+                modelName = candidateModels.firstOrNull() ?: "gemini-3.8-flash",
+                bitmaps = allImages
             )
         }
         try {
@@ -293,30 +476,259 @@ class GeminiApiClient {
                 put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             }
 
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent")
-                .addHeader("x-goog-api-key", cleanKey)
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
+            var lastFailureMessage = "Unable to reach Gemini."
+            for ((idx, pathModel) in candidateModels.withIndex()) {
+                val request = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$pathModel:generateContent")
+                    .addHeader("x-goog-api-key", cleanKey)
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
 
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException(parseErrorMessage(body, response.code)))
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        lastFailureMessage = parseErrorMessage(body, response.code, pathModel)
+                        if (shouldTryFallback(response.code, body) && idx < candidateModels.lastIndex) {
+                            return@use
+                        }
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
+                    val root = JSONObject(body)
+                    val text = root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        .orEmpty()
+                    if (text.isBlank()) {
+                        lastFailureMessage = "Gemini ($pathModel) returned an empty response. Try rephrasing."
+                        if (idx < candidateModels.lastIndex) return@use
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
+                    return@withContext Result.success(text.trim())
                 }
-                val root = JSONObject(body)
-                val text = root.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text", "")
-                    .orEmpty()
-                if (text.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Gemini returned an empty response. Try rephrasing."))
-                }
-                Result.success(text.trim())
             }
+            Result.failure(IllegalStateException(lastFailureMessage))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(NetworkResilience.toFriendlyErrorMessage(e, "Gemini")))
+        }
+    }
+
+    suspend fun verifyClaimOrSource(
+        apiKey: String,
+        modelId: String,
+        inputContent: String,
+        categoryLabel: String,
+        localSignalSummary: String,
+        replyLanguageHint: String,
+        fallbackModels: List<String> = emptyList()
+    ): Result<AiVerificationReport> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val candidateModels = buildCandidateModels(modelId, fallbackModels)
+        if (cleanKey.isBlank()) {
+            val sysPrompt = """
+You are Nehastyle Truth & Authenticity Verifier. Analyze claims, URLs/links, SMS/email messages, offers, promotions, credentials/API-key formats, and sources carefully.
+Rules:
+1. Choose verdict strictly from REAL, LIKELY_FAKE, or UNVERIFIED.
+2. Never claim certainty on breaking news or private/proprietary credentials you cannot validate live — prefer UNVERIFIED and explain what official source to cross-check.
+3. Write `detected_type`, `red_flags`, `positive_signals`, `reasoning`, and `next_step` clearly in natural language matching the user's input language, or $replyLanguageHint if neutral.
+4. Keep `red_flags` and `positive_signals` concise (2 to 5 items each where applicable).
+            """.trimIndent()
+            val userPrompt = """
+Selected Category: $categoryLabel
+
+Local Heuristic Signals Already Detected:
+$localSignalSummary
+
+Content To Verify:
+$inputContent
+            """.trimIndent()
+            val modelUsed = candidateModels.firstOrNull() ?: "gemini-3.8-flash"
+            val jsonRes = FirebaseAiService.generateStructuredVerificationJson(
+                systemInstruction = sysPrompt,
+                userPrompt = userPrompt,
+                modelName = modelUsed
+            )
+            return@withContext jsonRes.mapCatching { text ->
+                val parsed = JSONObject(text)
+                val redFlags = mutableListOf<String>()
+                parsed.optJSONArray("red_flags")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { redFlags.add(it) }
+                    }
+                }
+                val positiveSignals = mutableListOf<String>()
+                parsed.optJSONArray("positive_signals")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { positiveSignals.add(it) }
+                    }
+                }
+                AiVerificationReport(
+                    verdict = parsed.optString("verdict", "UNVERIFIED").uppercase(),
+                    confidenceLabel = parsed.optString("confidence_label", "Medium"),
+                    detectedType = parsed.optString("detected_type", categoryLabel),
+                    redFlags = redFlags,
+                    positiveSignals = positiveSignals,
+                    reasoning = parsed.optString("reasoning", ""),
+                    nextStep = parsed.optString("next_step", "Verify directly through an official source."),
+                    usedModelId = "firebase-ai/$modelUsed"
+                )
+            }
+        }
+        try {
+            val verificationSchema = JSONObject().apply {
+                put("type", "OBJECT")
+                put(
+                    "properties",
+                    JSONObject().apply {
+                        put(
+                            "verdict",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("enum", JSONArray(listOf("REAL", "LIKELY_FAKE", "UNVERIFIED")))
+                        )
+                        put(
+                            "confidence_label",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("enum", JSONArray(listOf("High", "Medium", "Low")))
+                        )
+                        put("detected_type", JSONObject().put("type", "STRING"))
+                        put(
+                            "red_flags",
+                            JSONObject()
+                                .put("type", "ARRAY")
+                                .put("items", JSONObject().put("type", "STRING"))
+                        )
+                        put(
+                            "positive_signals",
+                            JSONObject()
+                                .put("type", "ARRAY")
+                                .put("items", JSONObject().put("type", "STRING"))
+                        )
+                        put("reasoning", JSONObject().put("type", "STRING"))
+                        put("next_step", JSONObject().put("type", "STRING"))
+                    }
+                )
+                put(
+                    "required",
+                    JSONArray(
+                        listOf(
+                            "verdict",
+                            "confidence_label",
+                            "detected_type",
+                            "red_flags",
+                            "positive_signals",
+                            "reasoning",
+                            "next_step"
+                        )
+                    )
+                )
+            }
+
+            val sysPrompt = """
+You are Nehastyle Truth & Authenticity Verifier. Analyze claims, URLs/links, SMS/email messages, offers, promotions, credentials/API-key formats, and sources carefully.
+Rules:
+1. Choose verdict strictly from:
+   - REAL: Strong authentic indicators, valid official domain/syntax, well-established factual alignment, no deceptive signs.
+   - LIKELY_FAKE: Clear phishing/scam patterns, spoofed lookalike domains, impossible financial guarantees, false/contradicted claims, or fabricated key formatting.
+   - UNVERIFIED: Ambiguous, breaking/unverifiable live claims, insufficient evidence, or opaque strings that cannot be proven true or false without external official lookup.
+2. Never claim certainty on breaking news or private/proprietary credentials you cannot validate live — prefer UNVERIFIED and explain what official source to cross-check.
+3. Write `detected_type`, `red_flags`, `positive_signals`, `reasoning`, and `next_step` clearly in natural language matching the user's input language (e.g. Bengali if user input is Bengali, English if English), or $replyLanguageHint if neutral (such as a bare URL or key).
+4. Keep `red_flags` and `positive_signals` concise, specific, and scannable (2 to 5 items each where applicable).
+            """.trimIndent()
+
+            val userPrompt = """
+Selected Category: $categoryLabel
+
+Local Heuristic Signals Already Detected:
+$localSignalSummary
+
+Content To Verify:
+$inputContent
+            """.trimIndent()
+
+            val payload = JSONObject().apply {
+                put(
+                    "system_instruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
+                )
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                    )
+                )
+                put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.2)
+                        .put("responseMimeType", "application/json")
+                        .put("responseSchema", verificationSchema)
+                )
+            }
+
+            var lastFailureMessage = "Unable to complete verification with Gemini."
+            for ((idx, pathModel) in candidateModels.withIndex()) {
+                val request = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$pathModel:generateContent")
+                    .addHeader("x-goog-api-key", cleanKey)
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        lastFailureMessage = parseErrorMessage(body, response.code, pathModel)
+                        if (shouldTryFallback(response.code, body) && idx < candidateModels.lastIndex) {
+                            return@use
+                        }
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
+                    val root = JSONObject(body)
+                    val text = root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        .orEmpty()
+                    if (text.isBlank()) {
+                        lastFailureMessage = "Gemini ($pathModel) returned an empty verification response."
+                        if (idx < candidateModels.lastIndex) return@use
+                        return@withContext Result.failure(IllegalStateException(lastFailureMessage))
+                    }
+                    val parsed = JSONObject(text)
+                    val redFlags = mutableListOf<String>()
+                    parsed.optJSONArray("red_flags")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { redFlags.add(it) }
+                        }
+                    }
+                    val positiveSignals = mutableListOf<String>()
+                    parsed.optJSONArray("positive_signals")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { positiveSignals.add(it) }
+                        }
+                    }
+                    return@withContext Result.success(
+                        AiVerificationReport(
+                            verdict = parsed.optString("verdict", "UNVERIFIED").uppercase(),
+                            confidenceLabel = parsed.optString("confidence_label", "Medium"),
+                            detectedType = parsed.optString("detected_type", categoryLabel),
+                            redFlags = redFlags,
+                            positiveSignals = positiveSignals,
+                            reasoning = parsed.optString("reasoning", ""),
+                            nextStep = parsed.optString("next_step", "Verify directly through an official source."),
+                            usedModelId = pathModel
+                        )
+                    )
+                }
+            }
+            Result.failure(IllegalStateException(lastFailureMessage))
         } catch (e: Exception) {
             Result.failure(IllegalStateException(NetworkResilience.toFriendlyErrorMessage(e, "Gemini")))
         }
@@ -390,13 +802,18 @@ SAFETY & ETHICS:
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
-    private fun parseErrorMessage(body: String, code: Int): String {
-        return try {
-            val json = JSONObject(body)
-            json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: "Gemini HTTP $code error"
+    private fun parseErrorMessage(body: String, code: Int, modelName: String): String {
+        val rawMsg = try {
+            JSONObject(body).optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }.orEmpty()
         } catch (_: Exception) {
-            "Gemini HTTP $code error"
+            ""
+        }
+        return when (code) {
+            401, 403 -> "Gemini API key is invalid or lacks permission (HTTP $code). Verify your key in API Settings."
+            404 -> "Model '$modelName' was not found or is deprecated on this API endpoint. Switch models in Settings."
+            429 -> "Gemini rate limit or quota exceeded on '$modelName' (HTTP 429). Wait briefly or switch models."
+            in 500..599 -> "Gemini servers are temporarily overloaded (HTTP $code). Please retry in a moment."
+            else -> rawMsg.ifBlank { "Gemini HTTP $code error on $modelName" }
         }
     }
 

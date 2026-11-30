@@ -75,12 +75,24 @@ import com.example.ui.theme.MintSoft
 import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.graphics.Color
+import com.example.data.remote.firestore.TodoPriority
+import com.example.ui.components.FormattedMessageText
+import com.example.ui.viewmodel.PlatformViewModel
 import com.example.ui.viewmodel.WorkspaceViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProductivityNotesScreen(
     viewModel: WorkspaceViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    platformVm: PlatformViewModel? = null
 ) {
     val context = LocalContext.current
     val notes by viewModel.voiceNotes.collectAsStateWithLifecycle()
@@ -89,14 +101,19 @@ fun ProductivityNotesScreen(
     val isStructuringNote by viewModel.isStructuringNote.collectAsStateWithLifecycle()
     val isProcessingDoc by viewModel.isProcessingDocument.collectAsStateWithLifecycle()
     val conflictResult by viewModel.calendarConflicts.collectAsStateWithLifecycle()
+    val cloudTodos = platformVm?.todos?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val dailySummary = platformVm?.dailySummaryText?.collectAsStateWithLifecycle()?.value.orEmpty()
 
     val draftStore = remember(context) { DraftAutoSaveStore(context) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Voice Notes, 1 = PDF & Docs Q&A, 2 = Alarms & Calendar
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Voice Notes, 1 = PDF & Docs Q&A, 2 = Alarms & Calendar, 3 = Cloud To-Do
     var noteDraft by remember { mutableStateOf(draftStore.readDraft(DraftAutoSaveStore.KEY_VOICE_NOTE_BODY)) }
     var noteTags by remember { mutableStateOf("Work") }
     var noteSearch by remember { mutableStateOf("") }
 
     var docQuestion by remember { mutableStateOf(draftStore.readDraft(DraftAutoSaveStore.KEY_DOC_QUESTION)) }
+    var todoTitle by remember { mutableStateOf("") }
+    var todoDue by remember { mutableStateOf("") }
+    var todoPriority by remember { mutableStateOf(TodoPriority.MEDIUM) }
 
     LaunchedEffect(noteDraft) {
         draftStore.saveDraft(DraftAutoSaveStore.KEY_VOICE_NOTE_BODY, noteDraft)
@@ -162,13 +179,18 @@ fun ProductivityNotesScreen(
                 showApiSettingsButton = false
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Voice Notes", "PDF & Docs", "Alarms & Cal").forEachIndexed { idx, label ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Voice Notes", "PDF & Docs", "Alarms & Cal", "Cloud To-Do").forEachIndexed { idx, label ->
                     FilterChip(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
                         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f).testTag("prod_tab_$idx")
+                        modifier = Modifier.testTag("prod_tab_$idx")
                     )
                 }
             }
@@ -492,6 +514,122 @@ fun ProductivityNotesScreen(
                                         Text(it, style = MaterialTheme.typography.labelSmall, color = AmberGlow)
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            if (selectedTab == 3) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CosmicCard,
+                    border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Cloud To-Do List & Daily Planner", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        OutlinedTextField(
+                            value = todoTitle,
+                            onValueChange = { todoTitle = it },
+                            label = { Text("Task Title") },
+                            placeholder = { Text("e.g., Prepare presentation deck") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("todo_title_input")
+                        )
+                        OutlinedTextField(
+                            value = todoDue,
+                            onValueChange = { todoDue = it },
+                            label = { Text("Due Window (optional)") },
+                            placeholder = { Text("e.g., Today 5:00 PM") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TodoPriority.entries.forEach { p ->
+                                FilterChip(
+                                    selected = todoPriority == p,
+                                    onClick = { todoPriority = p },
+                                    label = { Text(p.name) }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    platformVm?.addTodo(
+                                        title = todoTitle.trim(),
+                                        priority = todoPriority,
+                                        dueLabel = todoDue.trim().ifBlank { null }
+                                    )
+                                    todoTitle = ""
+                                    todoDue = ""
+                                },
+                                enabled = platformVm != null && todoTitle.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("add_todo_btn")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Spacer(Modifier.size(4.dp))
+                                Text("Add Task", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { platformVm?.generateDailyTaskSummary() },
+                                enabled = platformVm != null,
+                                border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.65f)),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("ai_daily_plan_btn")
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MintSoft)
+                                Spacer(Modifier.size(4.dp))
+                                Text("AI Daily Plan", color = MintSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        if (dailySummary.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = CosmicObsidian.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("AI Priority Summary", style = MaterialTheme.typography.labelLarge, color = MintSoft)
+                                    FormattedMessageText(text = dailySummary, textColor = TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                cloudTodos.forEach { task ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CosmicCard,
+                        border = BorderStroke(1.dp, if (task.completed) EmeraldGlow.copy(alpha = 0.5f) else CosmicCardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = task.completed,
+                                onCheckedChange = { platformVm?.toggleTodo(task) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(task.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                val meta = buildString {
+                                    append(task.priority)
+                                    if (!task.dueLabel.isNullOrBlank()) append(" • ${task.dueLabel}")
+                                    if (task.completed) append(" • Done")
+                                }
+                                Text(meta, style = MaterialTheme.typography.labelSmall, color = if (task.completed) EmeraldGlow else CoralAccent)
+                            }
+                            IconButton(
+                                onClick = { platformVm?.deleteTodo(task.id) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete task", tint = CrimsonAlert)
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 package com.example.automation
 
 import com.example.data.security.AssistantPreferences
+import com.example.data.security.DefaultVoices
 import com.example.data.security.GeminiConfig
 
 enum class ModelRouteTier(val label: String) {
@@ -12,7 +13,8 @@ enum class ModelRouteTier(val label: String) {
 data class ModelRoutingDecision(
     val modelId: String,
     val tier: ModelRouteTier,
-    val reason: String
+    val reason: String,
+    val fallbackModels: List<String> = emptyList()
 )
 
 object ModelRouter {
@@ -25,7 +27,7 @@ object ModelRouter {
 
     private val quickVoiceKeywords = listOf(
         "open ", "launch ", "call ", "whatsapp", "timer", "alarm", "remind",
-        "play ", "pause", "next", "stop", "hi", "hello", "namaste", "hello",
+        "play ", "pause", "next", "stop", "hi", "hello", "namaste",
         "what time", "translate"
     )
 
@@ -36,24 +38,36 @@ object ModelRouter {
         hasMediaOrDoc: Boolean,
         isLiveVoiceTurn: Boolean
     ): ModelRoutingDecision {
-        val defaultModel = config.modelId.trim().ifBlank { "gemini-2.5-flash" }
+        val defaultModel = DefaultVoices.normalizeGeminiModelId(
+            config.modelId,
+            DefaultVoices.DEFAULT_GEMINI_MODEL
+        )
+        val fastModel = DefaultVoices.normalizeGeminiModelId(
+            prefs.fastModelId,
+            DefaultVoices.DEFAULT_FAST_GEMINI_MODEL
+        )
+        val reasoningModel = DefaultVoices.normalizeGeminiModelId(
+            prefs.reasoningModelId,
+            DefaultVoices.DEFAULT_REASONING_GEMINI_MODEL
+        )
+
         if (!prefs.smartModelRoutingEnabled) {
             return ModelRoutingDecision(
                 modelId = defaultModel,
                 tier = ModelRouteTier.MANUAL_FIXED,
-                reason = "Smart Routing disabled — using configured model"
+                reason = "Using configured model $defaultModel",
+                fallbackModels = buildFallbackChain(defaultModel, fastModel, reasoningModel)
             )
         }
 
-        val fastModel = prefs.fastModelId.trim().ifBlank { "gemini-2.5-flash-lite" }
-        val reasoningModel = prefs.reasoningModelId.trim().ifBlank { "gemini-2.5-pro" }
         val lower = userText.trim().lowercase()
 
         if (hasMediaOrDoc) {
             return ModelRoutingDecision(
                 modelId = reasoningModel,
                 tier = ModelRouteTier.REASONING_VISION,
-                reason = "Multimodal / document Q&A routed to high-accuracy model"
+                reason = "Multimodal / document Q&A routed to $reasoningModel",
+                fallbackModels = buildFallbackChain(reasoningModel, defaultModel, fastModel)
             )
         }
 
@@ -65,7 +79,8 @@ object ModelRouter {
             return ModelRoutingDecision(
                 modelId = reasoningModel,
                 tier = ModelRouteTier.REASONING_VISION,
-                reason = "Complex reasoning / coding task routed to $reasoningModel"
+                reason = "Complex reasoning / coding task routed to $reasoningModel",
+                fallbackModels = buildFallbackChain(reasoningModel, defaultModel, fastModel)
             )
         }
 
@@ -77,14 +92,37 @@ object ModelRouter {
                     "Low-latency voice turn routed to $fastModel"
                 } else {
                     "Quick command routed to fast model $fastModel"
-                }
+                },
+                fallbackModels = buildFallbackChain(fastModel, defaultModel, reasoningModel)
             )
         }
 
         return ModelRoutingDecision(
             modelId = defaultModel,
             tier = ModelRouteTier.REASONING_VISION,
-            reason = "Standard query routed to $defaultModel"
+            reason = "Standard query routed to $defaultModel",
+            fallbackModels = buildFallbackChain(defaultModel, fastModel, reasoningModel)
         )
     }
+
+    fun buildFallbackChain(vararg preferred: String): List<String> {
+        val candidates = listOf(
+            *preferred,
+            DefaultVoices.DEFAULT_GEMINI_MODEL,
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-2.5-pro"
+        )
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        candidates.forEach { raw ->
+            val norm = DefaultVoices.normalizeGeminiModelId(raw, DefaultVoices.DEFAULT_GEMINI_MODEL)
+            val key = norm.removePrefix("models/").lowercase()
+            if (key.isNotBlank() && seen.add(key)) {
+                result.add(norm)
+            }
+        }
+        return result.drop(1)
+    }
 }
+

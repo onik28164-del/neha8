@@ -18,9 +18,10 @@ import androidx.room.RoomDatabase
         VoiceNoteEntity::class,
         TradingJournalEntity::class,
         WatchlistNoteEntity::class,
-        PromptTemplateEntity::class
+        PromptTemplateEntity::class,
+        VerificationCheckEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tradingJournalDao(): TradingJournalDao
     abstract fun watchlistNoteDao(): WatchlistNoteDao
     abstract fun promptTemplateDao(): PromptTemplateDao
+    abstract fun verificationCheckDao(): VerificationCheckDao
 
     companion object {
         @Volatile

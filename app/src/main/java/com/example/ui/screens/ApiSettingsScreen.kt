@@ -110,7 +110,13 @@ import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WallpaperScreenScrim
+import com.example.data.security.AssistantPreferences
+import com.example.ui.components.AccountAndSecuritySettingsCard
+import com.example.ui.components.AppearanceSmartTypingAndNotificationsCard
+import com.example.ui.components.StorageBackupMemoryAndAboutCard
+import com.example.ui.viewmodel.PlatformViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,17 +125,26 @@ fun ApiSettingsScreen(
     showBackButton: Boolean = true,
     onBack: () -> Unit,
     onOpenHackerPage: () -> Unit = {},
-    onOpenScreenGuide: () -> Unit = {}
+    onOpenScreenGuide: () -> Unit = {},
+    platformVm: PlatformViewModel? = null,
+    onOpenAdminPanel: () -> Unit = {},
+    onOpenTextHelper: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val userProfile = platformVm?.userProfile?.collectAsStateWithLifecycle()?.value
+    val backups = platformVm?.backups?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val auditLogs = platformVm?.auditLogs?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val cloudMemories = platformVm?.cloudMemories?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val isAdmin = platformVm?.isCurrentUserAdmin() == true
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val onLinkError: (String) -> Unit = { err ->
         coroutineScope.launch { snackbarHostState.showSnackbar(err) }
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Language, 2 = APIs, 3 = System
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Language, 2 = APIs, 3 = System, 4 = Account
     var showElevenLabsKey by remember { mutableStateOf(false) }
     var showVoiceId by remember { mutableStateOf(true) }
     var showGeminiKey by remember { mutableStateOf(false) }
@@ -186,7 +201,7 @@ fun ApiSettingsScreen(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf("All", "Language", "APIs", "System").forEachIndexed { idx, label ->
+                        listOf("All", "Voice", "APIs", "System", "Account").forEachIndexed { idx, label ->
                             val active = selectedTab == idx
                             Surface(
                                 onClick = { selectedTab = idx },
@@ -204,10 +219,10 @@ fun ApiSettingsScreen(
                                 ) {
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelLarge.copy(
+                                        style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        color = if (active) TextPrimary else TextSecondary,
+                                        color = if (active) Color.White else TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -264,6 +279,116 @@ fun ApiSettingsScreen(
                                 color = CoralAccent,
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+
+                // Account & Security Overview (All or Account tab)
+                if (selectedTab == 0 || selectedTab == 4) {
+                    SettingsSectionHeader(
+                        icon = Icons.Filled.Security,
+                        title = "Account, Profile & Admin",
+                        subtitle = "Google identity, role access, export & sign out"
+                    )
+                    AccountAndSecuritySettingsCard(
+                        userProfile = userProfile,
+                        isAdmin = isAdmin,
+                        auditLogsCount = auditLogs.size,
+                        onOpenAdminPanel = onOpenAdminPanel,
+                        onExportJson = { platformVm?.buildFullDataExportJson() ?: "{}" },
+                        onSignOut = onSignOut,
+                        onNotice = { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } }
+                    )
+                }
+
+                // Quick Controls Strip (All tab) for Model, Voice Profile, and Language
+                if (selectedTab == 0) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = CosmicCard.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_quick_controls_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Quick Controls",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MintSoft
+                            )
+
+                            Text(
+                                text = "Gemini Model",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                DefaultVoices.geminiModelOptions.take(3).forEach { opt ->
+                                    val selected = state.geminiModelId.equals(opt.modelId, ignoreCase = true) ||
+                                        state.geminiModelId.removePrefix("models/").equals(opt.modelId.removePrefix("models/"), ignoreCase = true)
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.selectGeminiModel(opt.modelId) },
+                                        label = {
+                                            Text(
+                                                text = "${opt.title} (${opt.tierLabel})",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("quick_model_${opt.modelId}")
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Voice Profile & Language",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val isMaleSelected = state.availableVoices.firstOrNull {
+                                    it.voiceId == state.elevenLabsVoiceId
+                                }?.gender.equals("Male", ignoreCase = true) ||
+                                    state.elevenLabsVoiceName.contains("Male", ignoreCase = true)
+
+                                FilterChip(
+                                    selected = isMaleSelected,
+                                    onClick = { viewModel.selectQuickVoiceProfile(male = true) },
+                                    label = { Text("Male Voice (Calm)") },
+                                    modifier = Modifier.testTag("quick_voice_male")
+                                )
+                                FilterChip(
+                                    selected = !isMaleSelected,
+                                    onClick = { viewModel.selectQuickVoiceProfile(male = false) },
+                                    label = { Text("Female Voice (Warm)") },
+                                    modifier = Modifier.testTag("quick_voice_female")
+                                )
+
+                                listOf(
+                                    com.example.data.security.PrimaryLanguage.AUTO to "Auto",
+                                    com.example.data.security.PrimaryLanguage.ENGLISH to "English",
+                                    com.example.data.security.PrimaryLanguage.BENGALI to "Bengali",
+                                    com.example.data.security.PrimaryLanguage.HINDI to "Hindi"
+                                ).forEach { (lang, shortLabel) ->
+                                    FilterChip(
+                                        selected = prefs.primaryLanguage == lang,
+                                        onClick = { viewModel.selectPrimaryLanguage(lang, speakConfirmation = false) },
+                                        label = { Text(shortLabel) },
+                                        modifier = Modifier.testTag("quick_lang_${lang.name.lowercase()}")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -425,6 +550,31 @@ fun ApiSettingsScreen(
                                 )
                             }
 
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Voice Output Volume", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                    Text(
+                                        text = "${(prefs.voiceVolume * 100f).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MintSoft
+                                    )
+                                }
+                                Slider(
+                                    value = prefs.voiceVolume,
+                                    onValueChange = viewModel::updateVoiceVolume,
+                                    valueRange = 0.1f..1.0f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = EmeraldGlow,
+                                        activeTrackColor = EmeraldGlow,
+                                        inactiveTrackColor = CosmicCardBorder
+                                    ),
+                                    modifier = Modifier.testTag("voice_volume_slider")
+                                )
+                            }
+
                             HorizontalDivider(color = CosmicCardBorder.copy(alpha = 0.55f))
 
                             Row(
@@ -570,6 +720,53 @@ fun ApiSettingsScreen(
                                 colors = apiFieldColors()
                             )
 
+                            Text(
+                                text = "Voice Presets & Gender Filter",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CoralAccent
+                            )
+                            val filteredVoices = remember(state.availableVoices, state.voiceGenderFilter) {
+                                val list = when (state.voiceGenderFilter) {
+                                    "Male" -> state.availableVoices.filter { it.gender.equals("Male", ignoreCase = true) }
+                                    "Female" -> state.availableVoices.filter { it.gender.equals("Female", ignoreCase = true) }
+                                    else -> state.availableVoices
+                                }
+                                list.ifEmpty { state.availableVoices }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("All", "Male", "Female").forEach { gender ->
+                                    FilterChip(
+                                        selected = state.voiceGenderFilter == gender,
+                                        onClick = { viewModel.setVoiceGenderFilter(gender) },
+                                        label = { Text(gender) },
+                                        modifier = Modifier.testTag("voice_filter_${gender.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                filteredVoices.take(6).forEach { preset ->
+                                    val selected = state.elevenLabsVoiceId == preset.voiceId
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.selectVoicePreset(preset) },
+                                        label = {
+                                            Text(
+                                                text = preset.displayName,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -600,9 +797,18 @@ fun ApiSettingsScreen(
                                         expanded = voiceMenuExpanded,
                                         onDismissRequest = { voiceMenuExpanded = false }
                                     ) {
-                                        state.availableVoices.forEach { preset ->
+                                        filteredVoices.forEach { preset ->
                                             DropdownMenuItem(
-                                                text = { Text(preset.displayName) },
+                                                text = {
+                                                    Column {
+                                                        Text(preset.displayName)
+                                                        Text(
+                                                            text = "${preset.gender} • ${preset.styleTag}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = TextSecondary
+                                                        )
+                                                    }
+                                                },
                                                 onClick = {
                                                     viewModel.selectVoicePreset(preset)
                                                     voiceMenuExpanded = false
@@ -678,7 +884,7 @@ fun ApiSettingsScreen(
                                     onClick = { viewModel.saveAndTestElevenLabs() },
                                     enabled = !state.isTestingElevenLabs,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = TextPrimary),
+                                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -796,12 +1002,27 @@ fun ApiSettingsScreen(
                                 colors = apiFieldColors()
                             )
 
-                            // Model Selection Dropdown + Editable Model ID
+                            // Multi-Model Tier Chips + Editable Model ID
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                DefaultVoices.geminiModelOptions.forEach { opt ->
+                                    val selected = state.geminiModelId.removePrefix("models/")
+                                        .equals(opt.modelId.removePrefix("models/"), ignoreCase = true)
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.selectGeminiModel(opt.modelId) },
+                                        label = { Text("${opt.title} • ${opt.tierLabel}") }
+                                    )
+                                }
+                            }
+
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = state.geminiModelId,
                                     onValueChange = viewModel::selectGeminiModel,
-                                    label = { Text("Default Gemini Model") },
+                                    label = { Text("Default Gemini Model (Auto-fallback active)") },
                                     leadingIcon = { Icon(Icons.Filled.Memory, contentDescription = null, tint = MintSoft) },
                                     trailingIcon = {
                                         IconButton(onClick = { geminiModelMenuExpanded = true }) {
@@ -818,11 +1039,20 @@ fun ApiSettingsScreen(
                                     expanded = geminiModelMenuExpanded,
                                     onDismissRequest = { geminiModelMenuExpanded = false }
                                 ) {
-                                    DefaultVoices.geminiModels.forEach { model ->
+                                    DefaultVoices.geminiModelOptions.forEach { opt ->
                                         DropdownMenuItem(
-                                            text = { Text(model) },
+                                            text = {
+                                                Column {
+                                                    Text(opt.modelId)
+                                                    Text(
+                                                        text = "${opt.title} • ${opt.tierLabel}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = TextSecondary
+                                                    )
+                                                }
+                                            },
                                             onClick = {
-                                                viewModel.selectGeminiModel(model)
+                                                viewModel.selectGeminiModel(opt.modelId)
                                                 geminiModelMenuExpanded = false
                                             }
                                         )
@@ -857,7 +1087,7 @@ fun ApiSettingsScreen(
                                 Button(
                                     onClick = { viewModel.saveGeminiOnly() },
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = TextPrimary),
+                                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -1106,6 +1336,31 @@ fun ApiSettingsScreen(
                         onTogglePrivateMode = viewModel::updatePrivateNoMemoryMode,
                         onToggleBatterySaver = viewModel::updateBatterySaverMode,
                         onToggleDataSaver = viewModel::updateDataSaverMode
+                    )
+
+                    AppearanceSmartTypingAndNotificationsCard(
+                        prefs = prefs,
+                        onSelectThemeMode = { mode ->
+                            viewModel.updateThemeMode(mode)
+                            platformVm?.syncThemeToCloud(mode, prefs.primaryLanguage.englishLabel)
+                        },
+                        onToggleSmartKeyboardHelper = viewModel::updateSmartKeyboardHelperEnabled,
+                        onOpenTextHelper = onOpenTextHelper,
+                        onToggleNotifications = viewModel::updateNotificationsEnabled,
+                        onToggleVibration = viewModel::updateVibrationFeedbackEnabled
+                    )
+                }
+
+                if (selectedTab == 0 || selectedTab == 3 || selectedTab == 4) {
+                    StorageBackupMemoryAndAboutCard(
+                        prefs = prefs,
+                        backups = backups,
+                        cloudMemoriesCount = cloudMemories.size,
+                        onToggleCloudSync = viewModel::updateCloudSyncEnabled,
+                        onBackupNow = { platformVm?.createCloudBackup() },
+                        onSyncMemoriesNow = { platformVm?.syncLocalMemoriesToCloud() },
+                        onToggleAutoSaveMemories = viewModel::updateAutoSaveMemories,
+                        onToggleInjectMemories = viewModel::updateInjectMemories
                     )
                 }
 

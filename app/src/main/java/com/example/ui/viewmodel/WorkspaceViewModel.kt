@@ -27,12 +27,14 @@ import com.example.data.remote.StockMarketClient
 import com.example.data.security.ApiSettingsRepository
 import com.example.voice.AudioPlaybackManager
 import com.example.voice.VoiceRecognitionManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 enum class ClipboardActionKind(val label: String) {
@@ -563,8 +565,8 @@ Output clearly structured sections:
         viewModelScope.launch { workspaceRepo.deleteTemplate(id) }
     }
 
-    private fun loadBitmap(uri: Uri): Bitmap? {
-        return try {
+    private suspend fun loadBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+        try {
             val resolver = getApplication<Application>().contentResolver
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->

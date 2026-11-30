@@ -36,10 +36,9 @@ class StockMarketClient {
     private val quoteCache = ConcurrentHashMap<String, CachedEntry<StockQuote>>()
     private val newsCache = ConcurrentHashMap<String, CachedEntry<List<MarketNewsItem>>>()
 
-    private val client = OkHttpClient.Builder()
+    private val client = NetworkResilience.sharedClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(16, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
         .build()
 
     suspend fun fetchQuote(symbolQuery: String): Result<StockQuote> = withContext(Dispatchers.IO) {

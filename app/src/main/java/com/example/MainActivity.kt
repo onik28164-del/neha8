@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,14 +29,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -44,14 +50,23 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.remote.firebase.configureAppCheck
+import com.example.data.remote.firestore.GoogleAuthManager
+import com.example.data.remote.firestore.GoogleAuthManager.authStateFlow
+import com.example.data.security.ApiSettingsRepository
+import com.example.data.security.AssistantPreferences
 import com.example.ui.components.ActionConfirmationDialogs
 import com.example.ui.components.IncomingCallOverlayDialog
 import com.example.ui.components.UiCopy
+import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.ApiSettingsScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallAndDeviceScreen
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.CodingStudioScreen
 import com.example.ui.screens.CyberSecurityScreen
 import com.example.ui.screens.HackerSettingsScreen
+import com.example.ui.screens.ImageStudioScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.ModulesHubScreen
 import com.example.ui.screens.OrbLiveCallScreen
@@ -60,7 +75,10 @@ import com.example.ui.screens.ProductivityNotesScreen
 import com.example.ui.screens.ScreenGuideScreen
 import com.example.ui.screens.SmartRoutinesScreen
 import com.example.ui.screens.StockMarketScreen
+import com.example.ui.screens.TextHelperScreen
 import com.example.ui.screens.TradingToolsScreen
+import com.example.ui.screens.TruthCheckScreen
+import com.example.ui.screens.VideoStudioScreen
 import com.example.ui.screens.WorkbenchScreen
 import com.example.ui.theme.ChatBubble
 import com.example.ui.theme.ChatBubbleOutline
@@ -75,11 +93,17 @@ import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.AssistantViewModel
+import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.HackerLabViewModel
 import com.example.ui.viewmodel.ModulesViewModel
+import com.example.ui.viewmodel.PlatformViewModel
 import com.example.ui.viewmodel.ScreenGuideViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.VerificationViewModel
 import com.example.ui.viewmodel.WorkspaceViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 
 sealed class AppRoute(val route: String) {
     data object Orb : AppRoute("orb")
@@ -97,6 +121,12 @@ sealed class AppRoute(val route: String) {
     data object Workbench : AppRoute("workbench")
     data object ScreenGuide : AppRoute("screen_guide")
     data object HackerSettings : AppRoute("hacker_settings")
+    data object TruthCheck : AppRoute("truth_check")
+    data object ImageStudio : AppRoute("image_studio")
+    data object VideoStudio : AppRoute("video_studio")
+    data object CodingStudio : AppRoute("coding_studio")
+    data object TextHelper : AppRoute("text_helper")
+    data object AdminPanel : AppRoute("admin_panel")
 }
 
 private data class TopLevelDestination(
@@ -110,25 +140,60 @@ private data class TopLevelDestination(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
-            NehastyleTheme {
-                NehastyleAppRoot()
+            val settingsRepo = remember { ApiSettingsRepository(applicationContext) }
+            val appPrefs by settingsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = AssistantPreferences())
+            val currentUser by Firebase.auth.authStateFlow().collectAsStateWithLifecycle(
+                initialValue = Firebase.auth.currentUser
+            )
+
+            NehastyleTheme(themeMode = appPrefs.themeMode) {
+                val activeUser = currentUser
+                if (activeUser == null) {
+                    val authVm: AuthViewModel = viewModel()
+                    AuthScreen(authViewModel = authVm)
+                } else {
+                    key(activeUser.uid) {
+                        NehastyleAppRoot(currentUser = activeUser)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun NehastyleAppRoot() {
+fun NehastyleAppRoot(currentUser: FirebaseUser) {
+    val context = LocalContext.current
+    val application = context.applicationContext as Application
+    val coroutineScope = rememberCoroutineScope()
     val navController = rememberNavController()
     val activityStoreOwner = checkNotNull(LocalViewModelStoreOwner.current)
     val assistantVm: AssistantViewModel = viewModel(viewModelStoreOwner = activityStoreOwner)
+    val platformVm: PlatformViewModel = viewModel(
+        key = "platform_${currentUser.uid}",
+        factory = PlatformViewModel.Factory(application, currentUser)
+    )
 
     val pendingAction by assistantVm.pendingAction.collectAsStateWithLifecycle()
     val incomingCall by assistantVm.activeIncomingCall.collectAsStateWithLifecycle()
     val prefs by assistantVm.preferences.collectAsStateWithLifecycle()
+    val userProfile by platformVm.userProfile.collectAsStateWithLifecycle()
+    val isAdmin = remember(userProfile, currentUser.email, currentUser.isEmailVerified) {
+        platformVm.isCurrentUserAdmin()
+    }
     val uiCopy = UiCopy.forLanguage(prefs.primaryLanguage)
+
+    val handleSignOut: () -> Unit = remember(context, coroutineScope) {
+        {
+            GoogleAuthManager.signOut(
+                credentialManager = CredentialManager.create(context),
+                scope = coroutineScope
+            )
+        }
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -141,15 +206,18 @@ fun NehastyleAppRoot() {
         TopLevelDestination(AppRoute.ApiSettings, uiCopy.navSettings, Icons.Filled.Settings, Icons.Filled.Settings, "nav_settings")
     )
 
-    val navigateToTab: (AppRoute) -> Unit = { target ->
-        navController.navigate(target.route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+    val navigateToTab: (AppRoute) -> Unit = remember(navController) {
+        { target ->
+            navController.navigate(target.route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
         }
     }
 
-    val showTopLevelNav = currentRoute in topLevelItems.map { it.route.route }
+    val topLevelRoutes = remember(topLevelItems) { topLevelItems.map { it.route.route }.toSet() }
+    val showTopLevelNav = currentRoute in topLevelRoutes
     val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
     Box(
@@ -258,7 +326,8 @@ fun NehastyleAppRoot() {
                                 onOpenDailyAssistant = { navController.navigate(AppRoute.ProductivityNotes.route) },
                                 onOpenPhoneHelper = { navController.navigate(AppRoute.CallAndDevice.route) },
                                 onOpenScreenGuide = { navController.navigate(AppRoute.ScreenGuide.route) },
-                                onOpenHackerSettings = { navController.navigate(AppRoute.HackerSettings.route) }
+                                onOpenHackerSettings = { navController.navigate(AppRoute.HackerSettings.route) },
+                                onOpenTruthCheck = { navController.navigate(AppRoute.TruthCheck.route) }
                             )
                         }
                         composable(AppRoute.Modules.route) {
@@ -273,13 +342,21 @@ fun NehastyleAppRoot() {
                                 onOpenWorkbench = { navController.navigate(AppRoute.Workbench.route) },
                                 onOpenApiSettings = { navigateToTab(AppRoute.ApiSettings) },
                                 onOpenScreenGuide = { navController.navigate(AppRoute.ScreenGuide.route) },
-                                onOpenHackerSettings = { navController.navigate(AppRoute.HackerSettings.route) }
+                                onOpenHackerSettings = { navController.navigate(AppRoute.HackerSettings.route) },
+                                onOpenTruthCheck = { navController.navigate(AppRoute.TruthCheck.route) },
+                                onOpenImageStudio = { navController.navigate(AppRoute.ImageStudio.route) },
+                                onOpenVideoStudio = { navController.navigate(AppRoute.VideoStudio.route) },
+                                onOpenCodingStudio = { navController.navigate(AppRoute.CodingStudio.route) },
+                                onOpenTextHelper = { navController.navigate(AppRoute.TextHelper.route) },
+                                onOpenAdminPanel = { navController.navigate(AppRoute.AdminPanel.route) },
+                                isAdmin = isAdmin
                             )
                         }
                         composable(AppRoute.Memory.route) {
                             MemoryScreen(
                                 viewModel = assistantVm,
-                                onOpenApiSettings = { navigateToTab(AppRoute.ApiSettings) }
+                                onOpenApiSettings = { navigateToTab(AppRoute.ApiSettings) },
+                                platformVm = platformVm
                             )
                         }
                         composable(AppRoute.ApiSettings.route) {
@@ -289,7 +366,11 @@ fun NehastyleAppRoot() {
                                 showBackButton = false,
                                 onBack = { navigateToTab(AppRoute.Orb) },
                                 onOpenHackerPage = { navController.navigate(AppRoute.HackerSettings.route) },
-                                onOpenScreenGuide = { navController.navigate(AppRoute.ScreenGuide.route) }
+                                onOpenScreenGuide = { navController.navigate(AppRoute.ScreenGuide.route) },
+                                platformVm = platformVm,
+                                onOpenAdminPanel = { navController.navigate(AppRoute.AdminPanel.route) },
+                                onOpenTextHelper = { navController.navigate(AppRoute.TextHelper.route) },
+                                onSignOut = handleSignOut
                             )
                         }
                         composable(AppRoute.StockMarket.route) {
@@ -324,14 +405,16 @@ fun NehastyleAppRoot() {
                             val workspaceVm: WorkspaceViewModel = viewModel(viewModelStoreOwner = activityStoreOwner)
                             SmartRoutinesScreen(
                                 viewModel = workspaceVm,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                platformVm = platformVm
                             )
                         }
                         composable(AppRoute.ProductivityNotes.route) {
                             val workspaceVm: WorkspaceViewModel = viewModel(viewModelStoreOwner = activityStoreOwner)
                             ProductivityNotesScreen(
                                 viewModel = workspaceVm,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                platformVm = platformVm
                             )
                         }
                         composable(AppRoute.TradingTools.route) {
@@ -359,6 +442,43 @@ fun NehastyleAppRoot() {
                             val hackerVm: HackerLabViewModel = viewModel(viewModelStoreOwner = activityStoreOwner)
                             HackerSettingsScreen(
                                 viewModel = hackerVm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(AppRoute.TruthCheck.route) {
+                            val verificationVm: VerificationViewModel = viewModel(viewModelStoreOwner = activityStoreOwner)
+                            TruthCheckScreen(
+                                viewModel = verificationVm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(AppRoute.ImageStudio.route) {
+                            ImageStudioScreen(
+                                platformVm = platformVm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(AppRoute.VideoStudio.route) {
+                            VideoStudioScreen(
+                                platformVm = platformVm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(AppRoute.CodingStudio.route) {
+                            CodingStudioScreen(
+                                platformVm = platformVm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(AppRoute.TextHelper.route) {
+                            TextHelperScreen(
+                                platformVm = platformVm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(AppRoute.AdminPanel.route) {
+                            AdminDashboardScreen(
+                                platformVm = platformVm,
                                 onBack = { navController.popBackStack() }
                             )
                         }

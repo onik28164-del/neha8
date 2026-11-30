@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -144,6 +146,8 @@ import com.example.ui.theme.Stop
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.Translate
+import com.example.ui.theme.UploadFile
+import com.example.ui.theme.Verified
 import com.example.ui.theme.VolumeUp
 import com.example.ui.theme.WallpaperScreenScrim
 import com.example.ui.viewmodel.AssistantViewModel
@@ -162,7 +166,8 @@ fun ChatScreen(
     onOpenDailyAssistant: () -> Unit = {},
     onOpenPhoneHelper: () -> Unit = {},
     onOpenScreenGuide: () -> Unit = {},
-    onOpenHackerSettings: () -> Unit = {}
+    onOpenHackerSettings: () -> Unit = {},
+    onOpenTruthCheck: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -181,6 +186,9 @@ fun ChatScreen(
     val lastRouting by viewModel.lastRoutingDecision.collectAsStateWithLifecycle()
     val detectedLanguage by viewModel.detectedLanguage.collectAsStateWithLifecycle()
     val liveActionStatus by viewModel.liveActionStatus.collectAsStateWithLifecycle()
+    val streamingReplyText by viewModel.streamingReplyText.collectAsStateWithLifecycle()
+    val attachedDocumentName by viewModel.attachedDocumentName.collectAsStateWithLifecycle()
+    val attachedDocumentText by viewModel.attachedDocumentText.collectAsStateWithLifecycle()
 
     val draftStore = remember(context) { DraftAutoSaveStore(context) }
     var inputText by remember { mutableStateOf(draftStore.readDraft(DraftAutoSaveStore.KEY_CHAT_INPUT)) }
@@ -193,6 +201,7 @@ fun ChatScreen(
     var dismissApiWarningBanner by remember { mutableStateOf(false) }
     var messageSearchQuery by remember { mutableStateOf("") }
     var showSessionsModal by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
     var sessionSearchQuery by remember { mutableStateOf("") }
     var renamingSession by remember { mutableStateOf<ChatSessionEntity?>(null) }
     var localCopyToast by remember { mutableStateOf<String?>(null) }
@@ -226,6 +235,12 @@ fun ChatScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) attachedImageUri = uri
+    }
+
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.attachDocument(uri)
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -554,6 +569,17 @@ fun ChatScreen(
                                     }
                                 )
                                 ChatQuickActionTile(
+                                    title = "Truth Check",
+                                    subtitle = "Real vs. Fake",
+                                    icon = Icons.Filled.Verified,
+                                    accent = EmeraldGlow,
+                                    testTag = "chat_quick_truth_check",
+                                    onClick = {
+                                        showWorkspaceDrawer = false
+                                        onOpenTruthCheck()
+                                    }
+                                )
+                                ChatQuickActionTile(
                                     title = "Market & Trading",
                                     subtitle = "Quotes & Charts",
                                     icon = Icons.Filled.CandlestickChart,
@@ -605,12 +631,12 @@ fun ChatScreen(
                                     onClick = onOpenVisionLab
                                 )
                                 ChatQuickActionTile(
-                                    title = "Share Chat",
-                                    subtitle = "Export Text",
+                                    title = "Export Chat",
+                                    subtitle = "MD / TXT / JSON",
                                     icon = Icons.Filled.Share,
                                     accent = EmeraldGlow,
                                     testTag = "chat_quick_share",
-                                    onClick = { shareActiveTranscript() }
+                                    onClick = { showExportDialog = true }
                                 )
                             }
 
@@ -900,14 +926,14 @@ fun ChatScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { shareActiveTranscript() },
+                                    onClick = { showExportDialog = true },
                                     border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.6f)),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Filled.Share, contentDescription = null, tint = EmeraldGlow, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.size(4.dp))
-                                    Text("Share Chat", color = EmeraldGlow, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Export Chat", color = EmeraldGlow, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 OutlinedButton(
                                     onClick = onOpenApiSettings,
@@ -959,18 +985,18 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Add your Gemini & ElevenLabs API keys to enable AI chat & voice.",
+                        text = "Built-in Firebase AI ready • Optional: add custom Gemini or ElevenLabs keys.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = AmberGlow,
+                        color = MintSoft,
                         lineHeight = 17.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = "Setup →",
+                        text = "Keys →",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MintSoft,
+                        color = CoralAccent,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1050,20 +1076,57 @@ fun ChatScreen(
         AnimatedVisibility(visible = errorMsg != null) {
             errorMsg?.let { err ->
                 Surface(
-                    onClick = { viewModel.clearError() },
                     shape = RoundedCornerShape(14.dp),
-                    color = CrimsonAlert.copy(alpha = 0.16f),
+                    color = CrimsonAlert.copy(alpha = 0.18f),
                     border = BorderStroke(1.dp, CrimsonAlert),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("chat_error_banner")
                 ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = CrimsonAlert,
-                        modifier = Modifier.padding(10.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = CrimsonAlert,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(err))
+                                localCopyToast = "Error details copied"
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Copy error",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.clearError() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss error",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1141,7 +1204,10 @@ fun ChatScreen(
         }
 
         // Chat Transcript or Quick Prompts Empty State
-        if (displayedMessages.isEmpty()) {
+        val latestAssistantId = remember(displayedMessages) {
+            displayedMessages.lastOrNull { it.role != "user" }?.id
+        }
+        if (displayedMessages.isEmpty() && streamingReplyText.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1270,6 +1336,7 @@ fun ChatScreen(
                 items(displayedMessages, key = { it.id }) { msg ->
                     ChatMessageBubble(
                         message = msg,
+                        isLatestAssistant = msg.id == latestAssistantId && msg.role != "user",
                         onCopyText = { textToCopy ->
                             clipboard.setText(AnnotatedString(textToCopy))
                             localCopyToast = "Message copied to clipboard"
@@ -1287,13 +1354,44 @@ fun ChatScreen(
                             }
                         },
                         onResend = { viewModel.resendMessage(msg) },
+                        onRegenerate = { viewModel.regenerateLastResponse() },
                         onReplaySpeech = { viewModel.replaySpeech(msg) },
                         onTogglePin = { viewModel.togglePinMessage(msg) },
                         onDelete = { viewModel.deleteChatMessage(msg.id) },
                         onLaunchDeepLink = viewModel::launchChatDeepLink
                     )
                 }
-                if (isThinking) {
+                if (!streamingReplyText.isNullOrBlank()) {
+                    item(key = "streaming_assistant_bubble") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
+                            color = CosmicCard.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, CoralAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .widthIn(max = 340.dp)
+                                .testTag("chat_streaming_bubble")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Nehastyle AI • Streaming...",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MintSoft
+                                )
+                                FormattedMessageText(
+                                    text = streamingReplyText.orEmpty(),
+                                    textColor = TextPrimary,
+                                    onCodeCopied = { textToCopy ->
+                                        clipboard.setText(AnnotatedString(textToCopy))
+                                        localCopyToast = "Code copied"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else if (isThinking) {
                     item {
                         Row(
                             modifier = Modifier.padding(8.dp),
@@ -1333,6 +1431,40 @@ fun ChatScreen(
                     Text("Photo attached for Gemini Vision", style = MaterialTheme.typography.bodyMedium, color = MintSoft, modifier = Modifier.weight(1f))
                     IconButton(onClick = { attachedImageUri = null }) {
                         Icon(Icons.Filled.Close, contentDescription = "Remove photo", tint = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        // Attached Document Preview Strip
+        AnimatedVisibility(visible = attachedDocumentName != null) {
+            attachedDocumentName?.let { docName ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CosmicCardElevated,
+                    border = BorderStroke(1.dp, MintSoft.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("chat_attached_doc_strip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Description, contentDescription = null, tint = MintSoft, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Document: $docName",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { viewModel.clearAttachedDocument() }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove document", tint = TextSecondary)
+                        }
                     }
                 }
             }
@@ -1418,6 +1550,17 @@ fun ChatScreen(
                             },
                             modifier = Modifier.testTag("chat_camera_btn")
                         )
+                        DropdownMenuItem(
+                            text = { Text("Attach Document (TXT / CSV / JSON)") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.UploadFile, contentDescription = null, tint = MintSoft)
+                            },
+                            onClick = {
+                                showAttachMenu = false
+                                docPickerLauncher.launch(arrayOf("text/*", "application/json", "text/csv"))
+                            },
+                            modifier = Modifier.testTag("chat_document_picker_btn")
+                        )
                     }
                 }
 
@@ -1476,10 +1619,10 @@ fun ChatScreen(
                         draftStore.clearDraft(DraftAutoSaveStore.KEY_CHAT_INPUT)
                         viewModel.sendMessage(txt, imageUri = img, speakResponse = true)
                     },
-                    enabled = inputText.isNotBlank() || attachedImageUri != null,
+                    enabled = inputText.isNotBlank() || attachedImageUri != null || !attachedDocumentText.isNullOrBlank(),
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = TextPrimary),
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("chat_send_btn")
@@ -1535,7 +1678,7 @@ fun ChatScreen(
                         }
                         renamingSession = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = TextPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White)
                 ) {
                     Text("Save")
                 }
@@ -1543,6 +1686,66 @@ fun ChatScreen(
             dismissButton = {
                 TextButton(onClick = { renamingSession = null }) {
                     Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showExportDialog) {
+        var exportFormat by remember { mutableStateOf("MARKDOWN") }
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            containerColor = CosmicCard,
+            title = { Text("Export Chat Transcript", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose export format for ${activeSession?.title ?: "Active Chat"}:", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    listOf(
+                        "MARKDOWN" to "Markdown (.md)",
+                        "TEXT" to "Plain Text (.txt)",
+                        "JSON" to "Structured JSON (.json)"
+                    ).forEach { (fmtKey, fmtLabel) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = exportFormat == fmtKey, onClick = { exportFormat = fmtKey })
+                            Text(fmtLabel, color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val payload = viewModel.exportActiveSessionText(exportFormat)
+                        showExportDialog = false
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Nehastyle AI Chat ($exportFormat)")
+                            putExtra(Intent.EXTRA_TEXT, payload)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(intent, "Export Chat")) }
+                            .onFailure {
+                                clipboard.setText(AnnotatedString(payload))
+                                localCopyToast = "Exported $exportFormat copied to clipboard"
+                            }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White)
+                ) {
+                    Text("Share / Export")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        val payload = viewModel.exportActiveSessionText(exportFormat)
+                        clipboard.setText(AnnotatedString(payload))
+                        localCopyToast = "Copied $exportFormat transcript"
+                        showExportDialog = false
+                    }
+                ) {
+                    Text("Copy Only", color = MintSoft)
                 }
             }
         )
@@ -1605,9 +1808,11 @@ private fun ChatQuickActionTile(
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessageEntity,
+    isLatestAssistant: Boolean,
     onCopyText: (String) -> Unit,
     onShareMessage: (String) -> Unit,
     onResend: () -> Unit,
+    onRegenerate: () -> Unit,
     onReplaySpeech: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
@@ -1742,6 +1947,21 @@ private fun ChatMessageBubble(
                             )
                         }
                     } else {
+                        if (isLatestAssistant) {
+                            IconButton(
+                                onClick = onRegenerate,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("chat_regenerate_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Regenerate response",
+                                    tint = CoralAccent,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onReplaySpeech,
                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -1822,7 +2042,7 @@ private fun ChatSessionsDialog(
                 )
                 Button(
                     onClick = onCreateSession,
-                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = TextPrimary),
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))

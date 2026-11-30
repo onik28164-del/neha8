@@ -76,14 +76,22 @@ import com.example.ui.theme.MintSoft
 import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import com.example.data.remote.firestore.CloudWorkflow
 import com.example.ui.viewmodel.ClipboardActionKind
+import com.example.ui.viewmodel.PlatformViewModel
 import com.example.ui.viewmodel.WorkspaceViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmartRoutinesScreen(
     viewModel: WorkspaceViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    platformVm: PlatformViewModel? = null
 ) {
     val context = LocalContext.current
     val macros by viewModel.macros.collectAsStateWithLifecycle()
@@ -94,8 +102,17 @@ fun SmartRoutinesScreen(
     val isProcessingClipboard by viewModel.isProcessingClipboard.collectAsStateWithLifecycle()
     val currentLocation by viewModel.currentLocation.collectAsStateWithLifecycle()
     val statusBanner by viewModel.routineStatusBanner.collectAsStateWithLifecycle()
+    val cloudWorkflows = platformVm?.workflows?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val cloudStatus = platformVm?.statusBanner?.collectAsStateWithLifecycle()?.value
+    val cloudError = platformVm?.errorBanner?.collectAsStateWithLifecycle()?.value
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Macros, 1 = Reminders, 2 = Clipboard AI
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Macros, 1 = Reminders, 2 = Clipboard AI, 3 = Cloud Flows
+    var wfName by remember { mutableStateOf("") }
+    var wfTriggerPhrase by remember { mutableStateOf("") }
+    var wfTriggerType by remember { mutableStateOf("VOICE") }
+    var wfSteps by remember { mutableStateOf("") }
+    var wfRequireConfirm by remember { mutableStateOf(true) }
+    var pendingConfirmWorkflow by remember { mutableStateOf<CloudWorkflow?>(null) }
 
     var macroName by remember { mutableStateOf("") }
     var macroTrigger by remember { mutableStateOf("") }
@@ -142,29 +159,37 @@ fun SmartRoutinesScreen(
                 showApiSettingsButton = false
             )
 
-            AnimatedVisibility(visible = statusBanner != null) {
-                statusBanner?.let { msg ->
+            val activeNotice = cloudError ?: cloudStatus ?: statusBanner
+            AnimatedVisibility(visible = activeNotice != null) {
+                activeNotice?.let { msg ->
+                    val isErr = msg == cloudError
                     Surface(
-                        onClick = { viewModel.clearRoutineBanner() },
+                        onClick = {
+                            viewModel.clearRoutineBanner()
+                            platformVm?.clearBanners()
+                        },
                         shape = RoundedCornerShape(14.dp),
-                        color = EmeraldGlow.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.7f)),
+                        color = (if (isErr) CrimsonAlert else EmeraldGlow).copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, (if (isErr) CrimsonAlert else EmeraldGlow).copy(alpha = 0.7f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(msg, color = MintSoft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(10.dp))
+                        Text(msg, color = if (isErr) CrimsonAlert else MintSoft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(10.dp))
                     }
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Voice Macros", "Reminders", "Clipboard AI").forEachIndexed { idx, label ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Voice Macros", "Reminders", "Clipboard AI", "Cloud Flows").forEachIndexed { idx, label ->
                     FilterChip(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
                         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("routines_tab_$idx")
+                        modifier = Modifier.testTag("routines_tab_$idx")
                     )
                 }
             }
@@ -480,7 +505,162 @@ fun SmartRoutinesScreen(
                     }
                 }
             }
+            if (selectedTab == 3) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CosmicCard,
+                    border = BorderStroke(1.dp, RosePrimary.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("If / Then Automation Builder", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            "Trigger workflows explicitly with user confirmation. No hidden background screen tapping.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("VOICE", "SCHEDULE", "APP_EVENT", "MANUAL").forEach { kind ->
+                                FilterChip(
+                                    selected = wfTriggerType == kind,
+                                    onClick = { wfTriggerType = kind },
+                                    label = { Text(kind) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = wfName,
+                            onValueChange = { wfName = it },
+                            label = { Text("Workflow Name") },
+                            placeholder = { Text("e.g., Morning News & Timer") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("workflow_name_input")
+                        )
+                        OutlinedTextField(
+                            value = wfTriggerPhrase,
+                            onValueChange = { wfTriggerPhrase = it },
+                            label = { Text("Trigger Condition / Voice Command") },
+                            placeholder = { Text("e.g., start my day") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("workflow_trigger_input")
+                        )
+                        OutlinedTextField(
+                            value = wfSteps,
+                            onValueChange = { wfSteps = it },
+                            label = { Text("Action Steps (one per line)") },
+                            placeholder = { Text("Open Clock\nSet timer 15 minutes") },
+                            minLines = 3,
+                            modifier = Modifier.fillMaxWidth().testTag("workflow_steps_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Confirm before execution", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            Switch(checked = wfRequireConfirm, onCheckedChange = { wfRequireConfirm = it })
+                        }
+                        Button(
+                            onClick = {
+                                platformVm?.saveWorkflow(
+                                    name = wfName.trim(),
+                                    triggerPhrase = wfTriggerPhrase.trim(),
+                                    triggerType = wfTriggerType,
+                                    steps = wfSteps.trim(),
+                                    requireConfirm = wfRequireConfirm
+                                )
+                                wfName = ""
+                                wfTriggerPhrase = ""
+                                wfSteps = ""
+                            },
+                            enabled = platformVm != null && wfName.isNotBlank() && wfSteps.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_cloud_workflow_btn")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text(if (platformVm == null) "Sign in to Save Cloud Flows" else "Save Cloud Workflow")
+                        }
+                    }
+                }
+
+                cloudWorkflows.forEach { wf ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CosmicCard,
+                        border = BorderStroke(1.dp, if (wf.enabled) EmeraldGlow.copy(alpha = 0.55f) else CosmicCardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(wf.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(
+                                        text = "${wf.triggerType}: ${wf.triggerPhrase.ifBlank { "Manual" }} • ${wf.runCount} runs",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MintSoft
+                                    )
+                                }
+                                Switch(
+                                    checked = wf.enabled,
+                                    onCheckedChange = { platformVm?.toggleWorkflowEnabled(wf) }
+                                )
+                                IconButton(
+                                    onClick = { platformVm?.deleteWorkflow(wf.id) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Delete workflow", tint = CrimsonAlert)
+                                }
+                            }
+                            Text(wf.actionSteps, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Button(
+                                onClick = {
+                                    if (wf.requireConfirmation) pendingConfirmWorkflow = wf
+                                    else platformVm?.executeWorkflowNow(wf)
+                                },
+                                enabled = wf.enabled,
+                                colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text(if (wf.requireConfirmation) "Confirm & Run" else "Run Workflow")
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
         }
+    }
+
+    pendingConfirmWorkflow?.let { wf ->
+        AlertDialog(
+            onDismissRequest = { pendingConfirmWorkflow = null },
+            containerColor = CosmicCard,
+            title = { Text("Run Automation Workflow?", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${wf.name} (${wf.triggerType})", style = MaterialTheme.typography.titleSmall, color = CoralAccent)
+                    Text(wf.actionSteps, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        platformVm?.executeWorkflowNow(wf)
+                        pendingConfirmWorkflow = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary, contentColor = Color.White)
+                ) {
+                    Text("Run Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConfirmWorkflow = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 }

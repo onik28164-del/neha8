@@ -96,3 +96,18 @@ interface PromptTemplateDao {
     @Query("DELETE FROM prompt_templates WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface VerificationCheckDao {
+    @Query("SELECT * FROM verification_checks ORDER BY checkedAt DESC LIMIT 50")
+    fun observeAll(): Flow<List<VerificationCheckEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(check: VerificationCheckEntity): Long
+
+    @Query("DELETE FROM verification_checks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM verification_checks")
+    suspend fun clearAll()
+}

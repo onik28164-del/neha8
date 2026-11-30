@@ -3,14 +3,19 @@ package com.example.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 class VoiceRecognitionManager(private val context: Context) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val listenGeneration = AtomicLong(0L)
     private var recognizer: SpeechRecognizer? = null
 
     private val _isListening = MutableStateFlow(false)
@@ -36,80 +41,132 @@ class VoiceRecognitionManager(private val context: Context) {
             onFailure(SpeechRecognizer.ERROR_CLIENT)
             return
         }
-        stopListening()
-        onFinalResult = onResult
-        onErrorOrSilence = onFailure
+        runOnMainThread {
+            stopListeningInternal()
+            val currentGen = listenGeneration.incrementAndGet()
+            onFinalResult = onResult
+            onErrorOrSilence = onFailure
 
-        val sr = SpeechRecognizer.createSpeechRecognizer(context)
-        recognizer = sr
-        sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                _isListening.value = true
-                _partialText.value = ""
+            val sr = runCatching {
+                SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+            }.getOrNull()
+            if (sr == null) {
+                onErrorOrSilence?.invoke(SpeechRecognizer.ERROR_CLIENT)
+                clearCallbacks()
+                return@runOnMainThread
             }
-
-            override fun onBeginningOfSpeech() {}
-
-            override fun onRmsChanged(rmsdB: Float) {
-                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                _rmsLevel.value = normalized
-            }
-
-            override fun onBufferReceived(buffer: ByteArray?) {}
-
-            override fun onEndOfSpeech() {
-                _isListening.value = false
-                _rmsLevel.value = 0f
-            }
-
-            override fun onError(error: Int) {
-                _isListening.value = false
-                _rmsLevel.value = 0f
-                _partialText.value = ""
-                onErrorOrSilence?.invoke(error)
-            }
-
-            override fun onResults(results: Bundle?) {
-                _isListening.value = false
-                _rmsLevel.value = 0f
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val text = matches?.firstOrNull().orEmpty().trim()
-                _partialText.value = ""
-                if (text.isNotBlank()) {
-                    onFinalResult?.invoke(text)
-                } else {
-                    onErrorOrSilence?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
+            recognizer = sr
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (listenGeneration.get() != currentGen) return
+                    _isListening.value = true
+                    _partialText.value = ""
                 }
-            }
 
-            override fun onPartialResults(partialResults: Bundle?) {
-                val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val partial = matches?.firstOrNull().orEmpty()
-                if (partial.isNotBlank()) {
-                    _partialText.value = partial
+                override fun onBeginningOfSpeech() {}
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (listenGeneration.get() != currentGen) return
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    _rmsLevel.value = normalized
                 }
-            }
 
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+                override fun onBufferReceived(buffer: ByteArray?) {}
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            if (!languageTag.isNullOrBlank()) {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+                override fun onEndOfSpeech() {
+                    if (listenGeneration.get() != currentGen) return
+                    _isListening.value = false
+                    _rmsLevel.value = 0f
+                }
+
+                override fun onError(error: Int) {
+                    if (listenGeneration.get() != currentGen) return
+                    listenGeneration.incrementAndGet()
+                    val failureCb = onErrorOrSilence
+                    clearCallbacks()
+                    _isListening.value = false
+                    _rmsLevel.value = 0f
+                    _partialText.value = ""
+                    destroyRecognizerSafely()
+                    failureCb?.invoke(error)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    if (listenGeneration.get() != currentGen) return
+                    listenGeneration.incrementAndGet()
+                    val successCb = onFinalResult
+                    val failureCb = onErrorOrSilence
+                    clearCallbacks()
+                    _isListening.value = false
+                    _rmsLevel.value = 0f
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val text = matches?.firstOrNull().orEmpty().trim()
+                    _partialText.value = ""
+                    destroyRecognizerSafely()
+                    if (text.isNotBlank()) {
+                        successCb?.invoke(text)
+                    } else {
+                        failureCb?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (listenGeneration.get() != currentGen) return
+                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val partial = matches?.firstOrNull().orEmpty()
+                    if (partial.isNotBlank()) {
+                        _partialText.value = partial
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                if (!languageTag.isNullOrBlank()) {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+                }
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
             }
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            _isListening.value = true
+            runCatching {
+                sr.startListening(intent)
+            }.onFailure {
+                listenGeneration.incrementAndGet()
+                val failureCb = onErrorOrSilence
+                clearCallbacks()
+                _isListening.value = false
+                destroyRecognizerSafely()
+                failureCb?.invoke(SpeechRecognizer.ERROR_CLIENT)
+            }
         }
-        _isListening.value = true
-        sr.startListening(intent)
     }
 
     fun stopListening() {
+        listenGeneration.incrementAndGet()
+        clearCallbacks()
         _isListening.value = false
         _rmsLevel.value = 0f
         _partialText.value = ""
+        runOnMainThread {
+            stopListeningInternal()
+        }
+    }
+
+    private fun stopListeningInternal() {
+        _isListening.value = false
+        _rmsLevel.value = 0f
+        _partialText.value = ""
+        clearCallbacks()
+        destroyRecognizerSafely()
+    }
+
+    private fun destroyRecognizerSafely() {
         try {
             recognizer?.stopListening()
             recognizer?.cancel()
@@ -119,4 +176,18 @@ class VoiceRecognitionManager(private val context: Context) {
             recognizer = null
         }
     }
+
+    private fun clearCallbacks() {
+        onFinalResult = null
+        onErrorOrSilence = null
+    }
+
+    private fun runOnMainThread(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
 }
+

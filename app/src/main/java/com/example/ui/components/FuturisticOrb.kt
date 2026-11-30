@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CosmicCard
+import com.example.ui.theme.CosmicDeepNavy
 import com.example.ui.theme.CosmicObsidian
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.MintSoft
@@ -215,43 +216,55 @@ fun AnimatedAiOrb(
     modifier: Modifier = Modifier,
     lowPowerMode: Boolean = false
 ) {
+    val isAnimating = phase != OrbPhase.IDLE
     val speedMultiplier = if (lowPowerMode) 3 else 1
-    val infiniteTransition = rememberInfiniteTransition(label = "orb_anim")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = speedMultiplier * when (phase) {
-                    OrbPhase.THINKING -> 2200
-                    OrbPhase.SPEAKING -> 3400
-                    OrbPhase.LISTENING -> 4200
-                    OrbPhase.IDLE -> 8000
-                },
-                easing = LinearEasing
-            )
-        ),
-        label = "orb_rotation"
-    )
+    val rotation: Float
+    val pulse: Float
+    val wavePhase: Float
 
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = if (lowPowerMode) 0.97f else 0.92f,
-        targetValue = if (lowPowerMode) 1.03f else 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400 * speedMultiplier, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orb_pulse"
-    )
-
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200 * speedMultiplier, easing = LinearEasing)
-        ),
-        label = "wave_phase"
-    )
+    if (isAnimating) {
+        val infiniteTransition = rememberInfiniteTransition(label = "orb_anim")
+        val animRotation by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = speedMultiplier * when (phase) {
+                        OrbPhase.THINKING -> 2200
+                        OrbPhase.SPEAKING -> 3400
+                        OrbPhase.LISTENING -> 4200
+                        OrbPhase.IDLE -> 8000
+                    },
+                    easing = LinearEasing
+                )
+            ),
+            label = "orb_rotation"
+        )
+        val animPulse by infiniteTransition.animateFloat(
+            initialValue = if (lowPowerMode) 0.97f else 0.92f,
+            targetValue = if (lowPowerMode) 1.03f else 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400 * speedMultiplier, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orb_pulse"
+        )
+        val animWave by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200 * speedMultiplier, easing = LinearEasing)
+            ),
+            label = "wave_phase"
+        )
+        rotation = animRotation
+        pulse = animPulse
+        wavePhase = animWave
+    } else {
+        rotation = 28f
+        pulse = 1.0f
+        wavePhase = 0.6f
+    }
 
     val effectiveEnergy = when (phase) {
         OrbPhase.IDLE -> 0.12f
@@ -259,6 +272,13 @@ fun AnimatedAiOrb(
         OrbPhase.THINKING -> 0.55f
         OrbPhase.SPEAKING -> (0.35f + audioLevel * 0.65f).coerceIn(0.3f, 1f)
     }
+
+    val orbBlue = com.example.ui.theme.ElectricBlue
+    val orbCyan = com.example.ui.theme.ElectricCyan
+    val orbPurple = com.example.ui.theme.ElectricPurple
+    val orbCoreBase = CosmicDeepNavy
+    val orbCoreOuter = CosmicObsidian
+    val iconIdleColor = Color.White
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -271,20 +291,20 @@ fun AnimatedAiOrb(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            // Left Mint-to-Rose Spectrum Equalizer
+            // Left Cyan-to-Blue Spectrum Equalizer
             SpectrumBars(
                 barCount = 9,
                 energy = effectiveEnergy,
                 phaseShift = wavePhase,
-                colorStart = EmeraldGlow,
-                colorEnd = RosePrimary,
+                colorStart = orbCyan,
+                colorEnd = orbBlue,
                 mirrored = false,
                 modifier = Modifier
                     .weight(1f)
                     .height(92.dp)
             )
 
-            // Center Graphite + Rose/Coral & Mint Holographic Orb
+            // Center Navy + Electric Blue, Purple & Cyan Holographic Orb
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -297,12 +317,13 @@ fun AnimatedAiOrb(
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val baseRadius = size.minDimension * 0.36f * (pulse + effectiveEnergy * 0.08f)
 
-                    // Outer ambient warm rose + mint glow
+                    // Outer ambient blue + purple + cyan glow
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                RosePrimary.copy(alpha = 0.28f + effectiveEnergy * 0.22f),
-                                EmeraldGlow.copy(alpha = 0.16f),
+                                orbBlue.copy(alpha = 0.32f + effectiveEnergy * 0.24f),
+                                orbPurple.copy(alpha = 0.20f),
+                                orbCyan.copy(alpha = 0.12f),
                                 Color.Transparent
                             ),
                             center = center,
@@ -312,15 +333,15 @@ fun AnimatedAiOrb(
                         center = center
                     )
 
-                    // Rotating rose-coral-mint plasma ring 1
+                    // Rotating electric plasma ring 1
                     rotate(degrees = rotation, pivot = center) {
                         drawCircle(
                             brush = Brush.sweepGradient(
                                 colors = listOf(
-                                    RosePrimary,
-                                    EmeraldGlow,
-                                    CoralAccent,
-                                    RosePrimary
+                                    orbBlue,
+                                    orbCyan,
+                                    orbPurple,
+                                    orbBlue
                                 ),
                                 center = center
                             ),
@@ -335,9 +356,9 @@ fun AnimatedAiOrb(
                         drawCircle(
                             brush = Brush.sweepGradient(
                                 colors = listOf(
-                                    MintSoft.copy(alpha = 0.9f),
+                                    orbCyan.copy(alpha = 0.92f),
                                     Color.Transparent,
-                                    CoralAccent.copy(alpha = 0.85f),
+                                    orbPurple.copy(alpha = 0.88f),
                                     Color.Transparent
                                 ),
                                 center = center
@@ -348,12 +369,13 @@ fun AnimatedAiOrb(
                         )
                     }
 
-                    // Core deep graphite glass sphere
+                    // Core futuristic navy glass sphere
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF151924),
-                                CosmicObsidian.copy(alpha = 0.96f)
+                                Color(0xFF14244C),
+                                orbCoreBase.copy(alpha = 0.96f),
+                                orbCoreOuter.copy(alpha = 0.98f)
                             ),
                             center = center,
                             radius = baseRadius * 0.88f
@@ -377,21 +399,21 @@ fun AnimatedAiOrb(
                         OrbPhase.SPEAKING -> "Speaking"
                     },
                     tint = when (phase) {
-                        OrbPhase.SPEAKING -> RosePrimary
-                        OrbPhase.THINKING -> MintSoft
-                        else -> TextPrimary
+                        OrbPhase.SPEAKING -> orbCyan
+                        OrbPhase.THINKING -> orbPurple
+                        else -> iconIdleColor
                     },
                     modifier = Modifier.size(54.dp)
                 )
             }
 
-            // Right Rose-to-Mint Spectrum Equalizer
+            // Right Purple-to-Cyan Spectrum Equalizer
             SpectrumBars(
                 barCount = 9,
                 energy = effectiveEnergy,
                 phaseShift = wavePhase + 1.1f,
-                colorStart = RosePrimary,
-                colorEnd = EmeraldGlow,
+                colorStart = orbPurple,
+                colorEnd = orbCyan,
                 mirrored = true,
                 modifier = Modifier
                     .weight(1f)
@@ -454,6 +476,10 @@ private fun OrbPedestalVisualizer(
     wavePhase: Float,
     modifier: Modifier = Modifier
 ) {
+    val pedestalStart = RosePrimary
+    val pedestalMid = EmeraldGlow
+    val pedestalEnd = CoralAccent
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -464,7 +490,7 @@ private fun OrbPedestalVisualizer(
             val rx = w * (0.20f + ring * 0.12f)
             val ry = h * (0.12f + ring * 0.08f)
             drawOval(
-                brush = Brush.horizontalGradient(listOf(RosePrimary, EmeraldGlow, CoralAccent)),
+                brush = Brush.horizontalGradient(listOf(pedestalStart, pedestalMid, pedestalEnd)),
                 topLeft = Offset(center.x - rx, center.y - ry),
                 size = Size(rx * 2f, ry * 2f),
                 alpha = (0.62f - ring * 0.15f).coerceAtLeast(0.18f),
@@ -486,7 +512,7 @@ private fun OrbPedestalVisualizer(
             val bh = (4f + energy * 24f * env * (0.3f + 0.7f * wave))
             val x = startX + i * step + step * 0.25f
             drawRoundRect(
-                brush = Brush.verticalGradient(listOf(RosePrimary, EmeraldGlow)),
+                brush = Brush.verticalGradient(listOf(pedestalStart, pedestalMid)),
                 topLeft = Offset(x, baseY - bh / 2f),
                 size = Size((step * 0.48f).coerceAtLeast(4f), bh),
                 cornerRadius = CornerRadius(4f, 4f)

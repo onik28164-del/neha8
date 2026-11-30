@@ -17,10 +17,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Movie
 import com.example.ui.theme.Apps
 import com.example.ui.theme.Bolt
 import com.example.ui.theme.Calculate
-import androidx.compose.material.icons.filled.Call
 import com.example.ui.theme.CandlestickChart
 import com.example.ui.theme.Code
 import com.example.ui.theme.Description
@@ -39,11 +43,15 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.components.NehastyleBrandHeader
 import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CosmicCard
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElectricPurple
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.MintSoft
 import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.Verified
 import com.example.ui.theme.WallpaperScreenScrim
 
 data class ModuleCardItem(
@@ -67,98 +75,189 @@ fun ModulesHubScreen(
     onOpenWorkbench: () -> Unit,
     onOpenApiSettings: () -> Unit,
     onOpenScreenGuide: () -> Unit = {},
-    onOpenHackerSettings: () -> Unit = {}
+    onOpenHackerSettings: () -> Unit = {},
+    onOpenTruthCheck: () -> Unit = {},
+    onOpenImageStudio: () -> Unit = {},
+    onOpenVideoStudio: () -> Unit = {},
+    onOpenCodingStudio: () -> Unit = {},
+    onOpenTextHelper: () -> Unit = {},
+    onOpenAdminPanel: () -> Unit = {},
+    isAdmin: Boolean = false
 ) {
-    val modules = listOf(
-        ModuleCardItem(
-            id = "module_routines",
-            title = "Smart Routines",
-            subtitle = "Voice macros, location/activity reminders & clipboard AI",
-            icon = Icons.Filled.Bolt,
-            accent = RosePrimary,
-            onClick = onOpenSmartRoutines
-        ),
-        ModuleCardItem(
-            id = "module_productivity",
-            title = "Notes & Docs Q&A",
-            subtitle = "Voice notes, PDF/Doc Q&A, alarms & calendar conflicts",
-            icon = Icons.Filled.Description,
-            accent = EmeraldGlow,
-            onClick = onOpenProductivityNotes
-        ),
-        ModuleCardItem(
-            id = "module_trading_tools",
-            title = "Risk, Journal & FX",
-            subtitle = "Position-size calc, voice journal, FX & watchlist notes",
-            icon = Icons.Filled.Calculate,
-            accent = MintSoft,
-            onClick = onOpenTradingTools
-        ),
-        ModuleCardItem(
-            id = "module_workbench",
-            title = "Creator & Dev Lab",
-            subtitle = "Hooks/scripts, error/screenshot debugger & prompt templates",
-            icon = Icons.Filled.Code,
-            accent = CoralAccent,
-            onClick = onOpenWorkbench
-        ),
-        ModuleCardItem(
-            id = "module_stocks",
-            title = "Stock Market AI",
-            subtitle = "Live quotes, charts, AI research, news & paper trading",
-            icon = Icons.Filled.CandlestickChart,
-            accent = EmeraldGlow,
-            onClick = onOpenStockMarket
-        ),
-        ModuleCardItem(
-            id = "module_cyber",
-            title = "Ethical Cyber Lab",
-            subtitle = "Device audit, vulnerability explainer & security analysis",
-            icon = Icons.Filled.Security,
-            accent = MintSoft,
-            onClick = onOpenCyberSecurity
-        ),
-        ModuleCardItem(
-            id = "module_vision",
-            title = "Photo & Vision AI",
-            subtitle = "Identify objects, OCR text extraction & document Q&A",
-            icon = Icons.Filled.PhotoCamera,
-            accent = RosePrimary,
-            onClick = onOpenPhotoVision
-        ),
-        ModuleCardItem(
-            id = "module_call_device",
-            title = "Calls & Device Control",
-            subtitle = "Incoming call assistant, app launcher & YouTube music",
-            icon = Icons.Filled.Call,
-            accent = CoralAccent,
-            onClick = onOpenCallAndDevice
-        ),
-        ModuleCardItem(
-            id = "module_apps_hub",
-            title = "App Automation",
-            subtitle = "WhatsApp, YouTube, Instagram, Facebook & voice dialing",
-            icon = Icons.Filled.Apps,
-            accent = EmeraldGlow,
-            onClick = onOpenCallAndDevice
-        ),
-        ModuleCardItem(
-            id = "module_screen_guide",
-            title = "Screen Guide & Control",
-            subtitle = "Screen awareness, guided UI actions, workflows & stop control",
-            icon = Icons.Filled.Apps,
-            accent = MintSoft,
-            onClick = onOpenScreenGuide
-        ),
-        ModuleCardItem(
-            id = "module_hacker_lab",
-            title = "Hacker Security Lab",
-            subtitle = "Authorized DNS, ports, HTTP headers, TLS & lab notes",
-            icon = Icons.Filled.Security,
-            accent = RosePrimary,
-            onClick = onOpenHackerSettings
+    val modules = buildList {
+        add(
+            ModuleCardItem(
+                id = "module_image_studio",
+                title = "AI Image Studio",
+                subtitle = "Generate & edit images, presets, aspect ratios, gallery save & share",
+                icon = Icons.Filled.Brush,
+                accent = ElectricBlue,
+                onClick = onOpenImageStudio
+            )
         )
-    )
+        add(
+            ModuleCardItem(
+                id = "module_video_studio",
+                title = "AI Video Studio",
+                subtitle = "Scripts, hooks, viral titles, hashtags, 16:9 thumbnails & clip preview",
+                icon = Icons.Filled.Movie,
+                accent = ElectricPurple,
+                onClick = onOpenVideoStudio
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_coding_studio",
+                title = "AI Coding Studio",
+                subtitle = "Generate, explain & debug code with isolated JS sandbox runner",
+                icon = Icons.Filled.Code,
+                accent = ElectricCyan,
+                onClick = onOpenCodingStudio
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_text_helper",
+                title = "Smart Text Helper",
+                subtitle = "Bengali & English dictation, grammar fix, rewrite, tone & smart replies",
+                icon = Icons.Filled.Keyboard,
+                accent = EmeraldGlow,
+                onClick = onOpenTextHelper
+            )
+        )
+        if (isAdmin) {
+            add(
+                ModuleCardItem(
+                    id = "module_admin_panel",
+                    title = "Admin Control Panel",
+                    subtitle = "RBAC user roles, feature switches, rate limits, kill switch & audit logs",
+                    icon = Icons.Filled.AdminPanelSettings,
+                    accent = ElectricPurple,
+                    onClick = onOpenAdminPanel
+                )
+            )
+        }
+        add(
+            ModuleCardItem(
+                id = "module_truth_check",
+                title = "Real vs. Fake Verifier",
+                subtitle = "Verify claims, URLs/links, scam offers & key formats",
+                icon = Icons.Filled.Verified,
+                accent = EmeraldGlow,
+                onClick = onOpenTruthCheck
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_routines",
+                title = "Automation Center",
+                subtitle = "Voice macros, If/Then workflows, reminders & clipboard AI",
+                icon = Icons.Filled.Bolt,
+                accent = RosePrimary,
+                onClick = onOpenSmartRoutines
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_productivity",
+                title = "Notes, To-Do & Docs",
+                subtitle = "Voice notes, cloud tasks, PDF Q&A, alarms & calendar conflicts",
+                icon = Icons.Filled.Description,
+                accent = EmeraldGlow,
+                onClick = onOpenProductivityNotes
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_trading_tools",
+                title = "Risk, Journal & FX",
+                subtitle = "Position-size calc, voice journal, FX & watchlist notes",
+                icon = Icons.Filled.Calculate,
+                accent = MintSoft,
+                onClick = onOpenTradingTools
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_workbench",
+                title = "Creator & Dev Lab",
+                subtitle = "Hooks/scripts, error/screenshot debugger & prompt templates",
+                icon = Icons.Filled.Code,
+                accent = CoralAccent,
+                onClick = onOpenWorkbench
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_stocks",
+                title = "Stock Market AI",
+                subtitle = "Live quotes, charts, AI research, news & paper trading",
+                icon = Icons.Filled.CandlestickChart,
+                accent = EmeraldGlow,
+                onClick = onOpenStockMarket
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_cyber",
+                title = "Ethical Cyber Lab",
+                subtitle = "Device audit, vulnerability explainer & security analysis",
+                icon = Icons.Filled.Security,
+                accent = MintSoft,
+                onClick = onOpenCyberSecurity
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_vision",
+                title = "Photo & Vision AI",
+                subtitle = "Identify objects, OCR text extraction & document Q&A",
+                icon = Icons.Filled.PhotoCamera,
+                accent = RosePrimary,
+                onClick = onOpenPhotoVision
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_call_device",
+                title = "Calls & Device Control",
+                subtitle = "Incoming call assistant, app launcher & YouTube music",
+                icon = Icons.Filled.Call,
+                accent = CoralAccent,
+                onClick = onOpenCallAndDevice
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_apps_hub",
+                title = "App Automation",
+                subtitle = "WhatsApp, YouTube, Instagram, Facebook & voice dialing",
+                icon = Icons.Filled.Apps,
+                accent = EmeraldGlow,
+                onClick = onOpenCallAndDevice
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_screen_guide",
+                title = "Screen Guide & Control",
+                subtitle = "Screen awareness, guided UI actions, workflows & stop control",
+                icon = Icons.Filled.Apps,
+                accent = MintSoft,
+                onClick = onOpenScreenGuide
+            )
+        )
+        add(
+            ModuleCardItem(
+                id = "module_hacker_lab",
+                title = "Hacker Security Lab",
+                subtitle = "Authorized DNS, ports, HTTP headers, TLS & lab notes",
+                icon = Icons.Filled.Security,
+                accent = RosePrimary,
+                onClick = onOpenHackerSettings
+            )
+        )
+    }
 
     Column(
         modifier = Modifier

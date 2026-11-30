@@ -12,11 +12,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 class ElevenLabsApiClient {
-    private val client = OkHttpClient.Builder()
+    private val client = NetworkResilience.sharedClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -67,19 +66,41 @@ class ElevenLabsApiClient {
                     return@withContext Result.failure(IllegalStateException(parseError(body, response.code)))
                 }
                 val voicesJson = JSONObject(body).optJSONArray("voices")
-                val list = mutableListOf<ElevenLabsVoicePreset>()
+                val fetched = mutableListOf<ElevenLabsVoicePreset>()
                 if (voicesJson != null) {
                     for (i in 0 until voicesJson.length()) {
                         val v = voicesJson.getJSONObject(i)
                         val id = v.optString("voice_id", "")
                         val name = v.optString("name", "Voice")
                         val category = v.optString("category", "premade")
+                        val labels = v.optJSONObject("labels")
+                        val rawGender = labels?.optString("gender", "")?.trim().orEmpty()
+                        val gender = when {
+                            rawGender.equals("male", ignoreCase = true) -> "Male"
+                            rawGender.equals("female", ignoreCase = true) -> "Female"
+                            else -> "Neutral"
+                        }
+                        val accentOrDesc = listOfNotNull(
+                            labels?.optString("accent", "")?.takeIf { it.isNotBlank() },
+                            labels?.optString("description", "")?.takeIf { it.isNotBlank() },
+                            labels?.optString("use_case", "")?.takeIf { it.isNotBlank() }
+                        ).joinToString(", ").ifBlank { category.replaceFirstChar { it.uppercase() } }
                         if (id.isNotBlank()) {
-                            list.add(ElevenLabsVoicePreset(id, "$name ($category)", category))
+                            fetched.add(
+                                ElevenLabsVoicePreset(
+                                    voiceId = id,
+                                    displayName = "$name ($gender • $category)",
+                                    category = category,
+                                    gender = gender,
+                                    styleTag = accentOrDesc
+                                )
+                            )
                         }
                     }
                 }
-                Result.success(list)
+                val merged = (com.example.data.security.DefaultVoices.presets + fetched)
+                    .distinctBy { it.voiceId }
+                Result.success(merged)
             }
         } catch (e: Exception) {
             Result.failure(IllegalStateException(NetworkResilience.toFriendlyErrorMessage(e, "ElevenLabs")))
@@ -130,10 +151,14 @@ class ElevenLabsApiClient {
                     val err = response.body?.string().orEmpty()
                     return@withContext Result.failure(IllegalStateException(parseError(err, response.code)))
                 }
-                val bytes = response.body?.bytes()
+                val body = response.body
                     ?: return@withContext Result.failure(IllegalStateException("Empty audio stream from ElevenLabs."))
                 outputFile.parentFile?.mkdirs()
-                outputFile.writeBytes(bytes)
+                body.byteStream().use { input ->
+                    outputFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
                 Result.success(outputFile)
             }
         } catch (e: Exception) {
@@ -142,16 +167,23 @@ class ElevenLabsApiClient {
     }
 
     private fun parseError(body: String, code: Int): String {
-        return try {
+        val rawDetail = try {
             val json = JSONObject(body)
             val detail = json.opt("detail")
             when (detail) {
-                is JSONObject -> detail.optString("message", "ElevenLabs HTTP $code error")
+                is JSONObject -> detail.optString("message", "")
                 is String -> detail
-                else -> "ElevenLabs HTTP $code error"
+                else -> ""
             }
         } catch (_: Exception) {
-            "ElevenLabs HTTP $code error"
+            ""
+        }
+        return when (code) {
+            401, 403 -> "ElevenLabs API key is invalid or unauthorized (HTTP $code). Verify your key in Settings."
+            404 -> "Selected ElevenLabs Voice ID or model was not found (HTTP 404). Choose another voice preset."
+            429 -> "ElevenLabs character quota or rate limit reached (HTTP 429). Try Device TTS fallback or check quota."
+            in 500..599 -> "ElevenLabs service is temporarily busy (HTTP $code). Try again or enable Device TTS fallback."
+            else -> rawDetail.takeIf { it.isNotBlank() } ?: "ElevenLabs HTTP $code error"
         }
     }
 }

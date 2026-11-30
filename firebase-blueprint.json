@@ -1,0 +1,202 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "Admin Record",
+      "description": "Trusted RBAC administrator entry stored in /admins/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the admin." },
+        "email": { "type": "string", "description": "Verified email address of the admin." },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN"], "description": "Administrative role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "email", "role", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user profile and RBAC role metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "User Google account email." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "role": { "type": "string", "enum": ["USER", "ADMIN", "OWNER"], "description": "Access role." },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"], "description": "Account status." },
+        "preferredTheme": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"], "description": "UI theme mode." },
+        "preferredLanguage": { "type": "string", "description": "Primary assistant language." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "email", "role", "status", "preferredTheme", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "UserMemory": {
+      "title": "User Memory",
+      "description": "Cloud-synced personal assistant memory entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string", "enum": ["PREFERENCE", "FACT", "PERSON", "GOAL", "NOTE"] },
+        "content": { "type": "string" },
+        "source": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "content", "source", "createdAt", "updatedAt"]
+    },
+    "TodoTask": {
+      "title": "Todo Task",
+      "description": "User productivity to-do task synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "dueLabel": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "priority", "completed", "createdAt", "updatedAt"]
+    },
+    "AutomationWorkflow": {
+      "title": "Automation Workflow",
+      "description": "If/Then automation routine with confirmation settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "triggerPhrase": { "type": "string" },
+        "triggerType": { "type": "string", "enum": ["VOICE", "SCHEDULE", "APP_EVENT", "MANUAL"] },
+        "actionSteps": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "requireConfirmation": { "type": "boolean" },
+        "runCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "triggerPhrase", "triggerType", "actionSteps", "enabled", "requireConfirmation", "runCount", "createdAt", "updatedAt"]
+    },
+    "StudioHistoryEntry": {
+      "title": "Studio History Entry",
+      "description": "Prompt and generation record for Image, Video, Coding, and Text studios.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studioType": { "type": "string", "enum": ["IMAGE", "VIDEO", "CODE", "TEXT"] },
+        "prompt": { "type": "string" },
+        "resultSummary": { "type": "string" },
+        "modelUsed": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studioType", "prompt", "resultSummary", "modelUsed", "createdAt", "updatedAt"]
+    },
+    "BackupSnapshot": {
+      "title": "Backup Snapshot",
+      "description": "Cloud backup metadata snapshot for user recovery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "memoriesCount": { "type": "integer" },
+        "todosCount": { "type": "integer" },
+        "workflowsCount": { "type": "integer" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "memoriesCount", "todosCount", "workflowsCount", "summary", "createdAt", "updatedAt"]
+    },
+    "SystemConfig": {
+      "title": "System Config",
+      "description": "Admin-managed platform switches, limits, and emergency stop configuration.",
+      "type": "object",
+      "properties": {
+        "updatedBy": { "type": "string" },
+        "defaultAiModel": { "type": "string" },
+        "defaultVoiceName": { "type": "string" },
+        "imageStudioEnabled": { "type": "boolean" },
+        "videoStudioEnabled": { "type": "boolean" },
+        "codingStudioEnabled": { "type": "boolean" },
+        "voiceStudioEnabled": { "type": "boolean" },
+        "deviceControlEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "emergencyStopped": { "type": "boolean" },
+        "maxRequestsPerMinute": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "updatedBy",
+        "defaultAiModel",
+        "defaultVoiceName",
+        "imageStudioEnabled",
+        "videoStudioEnabled",
+        "codingStudioEnabled",
+        "voiceStudioEnabled",
+        "deviceControlEnabled",
+        "maintenanceMode",
+        "emergencyStopped",
+        "maxRequestsPerMinute",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Security, usage, and system health audit log event.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["AUTH", "ADMIN", "AI_USAGE", "AUTOMATION", "ERROR", "SECURITY", "BACKUP"] },
+        "severity": { "type": "string", "enum": ["INFO", "WARN", "ERROR", "CRITICAL"] },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorEmail", "eventType", "severity", "details", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator records for RBAC verification."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles scoped to authenticated owners or admins."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/UserMemory" },
+      "description": "Per-user long-term personal memories."
+    },
+    "/users/{userId}/todos/{todoId}": {
+      "schema": { "$ref": "#/entities/TodoTask" },
+      "description": "Per-user smart productivity to-do tasks."
+    },
+    "/users/{userId}/workflows/{workflowId}": {
+      "schema": { "$ref": "#/entities/AutomationWorkflow" },
+      "description": "Per-user If/Then automation routines."
+    },
+    "/users/{userId}/studio_history/{entryId}": {
+      "schema": { "$ref": "#/entities/StudioHistoryEntry" },
+      "description": "Per-user AI Studio generation history."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupSnapshot" },
+      "description": "Per-user cloud backup metadata snapshots."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Admin-managed global feature switches and emergency controls."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Security and operational audit log events."
+    }
+  }
+}

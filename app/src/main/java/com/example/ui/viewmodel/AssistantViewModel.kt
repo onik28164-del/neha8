@@ -2,10 +2,10 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,6 +33,8 @@ import com.example.data.local.WorkspaceRepository
 import com.example.data.remote.ElevenLabsApiClient
 import com.example.data.remote.GeminiApiClient
 import com.example.data.remote.StockMarketClient
+import com.example.data.remote.firestore.AiRateLimiter
+import com.example.data.remote.firestore.AppThemeMode
 import com.example.data.security.ApiSettingsRepository
 import com.example.data.security.AssistantPersonality
 import com.example.data.security.AssistantPreferences
@@ -43,17 +45,25 @@ import com.example.ui.components.UiCopy
 import com.example.voice.AudioPlaybackManager
 import com.example.voice.LanguageDetector
 import com.example.voice.VoiceRecognitionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.coroutines.resume
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 enum class OrbPhase { IDLE, LISTENING, THINKING, SPEAKING }
 
@@ -181,9 +191,20 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _detectedLanguage = MutableStateFlow("Auto-Detect")
     val detectedLanguage: StateFlow<String> = _detectedLanguage.asStateFlow()
 
+    private val _streamingReplyText = MutableStateFlow<String?>(null)
+    val streamingReplyText: StateFlow<String?> = _streamingReplyText.asStateFlow()
+
+    private val _attachedDocumentName = MutableStateFlow<String?>(null)
+    val attachedDocumentName: StateFlow<String?> = _attachedDocumentName.asStateFlow()
+
+    private val _attachedDocumentText = MutableStateFlow<String?>(null)
+    val attachedDocumentText: StateFlow<String?> = _attachedDocumentText.asStateFlow()
+
     val liveActionStatus: StateFlow<String?> = ScreenAutomationController.liveStepStatus
 
     private val _detectedLocaleTag = MutableStateFlow("en-US")
+    private var listeningLaunchJob: Job? = null
+    private var voiceRetryCount = 0
 
     init {
         viewModelScope.launch {
@@ -207,6 +228,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             allowDeviceFallback = prefs.useDeviceTtsFallback,
                             voiceSpeed = prefs.voiceSpeed,
                             voicePitch = prefs.voicePitch,
+                            volume = prefs.voiceVolume,
                             detectedLocaleTag = _detectedLocaleTag.value,
                             onComplete = {
                                 if (prefs.incomingCallVoiceConfirm) {
@@ -282,6 +304,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         if (_liveCallActive.value) {
             stopLiveCallMode()
         } else {
+            voiceRetryCount = 0
             _liveCallActive.value = true
             _isMuted.value = false
             _errorMessage.value = null
@@ -304,21 +327,25 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         allowDeviceFallback = prefs.useDeviceTtsFallback,
                         voiceSpeed = prefs.voiceSpeed,
                         voicePitch = prefs.voicePitch,
+                        volume = prefs.voiceVolume,
                         detectedLocaleTag = prefs.primaryLanguage.speechLocale,
                         onComplete = {
                             if (_liveCallActive.value && !_isMuted.value) {
-                                startListeningCycle()
+                                startListeningCycle(delayMs = 180L)
                             }
                         }
                     )
                 }
             } else {
-                startListeningCycle()
+                startListeningCycle(delayMs = 80L)
             }
         }
     }
 
     fun stopLiveCallMode() {
+        listeningLaunchJob?.cancel()
+        listeningLaunchJob = null
+        voiceRetryCount = 0
         _liveCallActive.value = false
         voiceRecognizer.stopListening()
         audioPlayback.stopSpeaking()
@@ -329,10 +356,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val nextMuted = !_isMuted.value
         _isMuted.value = nextMuted
         if (nextMuted) {
+            listeningLaunchJob?.cancel()
             voiceRecognizer.stopListening()
             _statusMessage.value = "Microphone muted"
         } else if (_liveCallActive.value && !audioPlayback.isSpeaking.value && !_isThinking.value) {
-            startListeningCycle()
+            voiceRetryCount = 0
+            startListeningCycle(delayMs = 120L)
         }
     }
 
@@ -341,68 +370,206 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             _errorMessage.value = "Microphone permission is required for voice input."
             return
         }
+        listeningLaunchJob?.cancel()
         audioPlayback.stopSpeaking()
+        voiceRetryCount = 0
+        _errorMessage.value = null
         _isMuted.value = false
         if (!_liveCallActive.value) {
             _liveCallActive.value = true
         }
-        startListeningCycle()
+        startListeningCycle(delayMs = 180L)
     }
 
-    private fun startListeningCycle() {
-        if (!_liveCallActive.value || _isMuted.value || _isThinking.value) return
-        val prefs = preferences.value
-        val locale: String? = when (prefs.chatLanguage) {
-            ChatLanguage.BENGALI -> "bn-BD"
-            ChatLanguage.HINDI -> "hi-IN"
-            ChatLanguage.MALAY -> "ms-MY"
-            ChatLanguage.ARABIC -> "ar-SA"
-            ChatLanguage.SPANISH -> "es-ES"
-            ChatLanguage.FRENCH -> "fr-FR"
-            ChatLanguage.ENGLISH -> "en-US"
-            ChatLanguage.AUTO -> {
-                if (prefs.primaryLanguage != PrimaryLanguage.AUTO) {
-                    prefs.primaryLanguage.speechLocale
-                } else {
-                    null
-                }
+    private fun startListeningCycle(delayMs: Long = 160L) {
+        if (!_liveCallActive.value || _isMuted.value || _isThinking.value || audioPlayback.isSpeaking.value) return
+        listeningLaunchJob?.cancel()
+        listeningLaunchJob = viewModelScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            if (!_liveCallActive.value || _isMuted.value || _isThinking.value || audioPlayback.isSpeaking.value) {
+                return@launch
             }
-        }
-        _statusMessage.value = UiCopy.forLanguage(prefs.primaryLanguage).listeningLabel
-        voiceRecognizer.startListening(
-            languageTag = locale,
-            onResult = { spokenText ->
-                val detected = LanguageDetector.detectLanguage(spokenText)
-                _detectedLanguage.value = detected.name
-                _detectedLocaleTag.value = detected.localeTag
-                _lastUserTranscript.value = spokenText
-                sendMessage(spokenText, imageUri = null, speakResponse = true)
-            },
-            onFailure = { errorCode ->
-                if (_liveCallActive.value && !_isMuted.value && !_isThinking.value && !audioPlayback.isSpeaking.value) {
-                    if (errorCode == SpeechRecognizer.ERROR_NO_MATCH || errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                        viewModelScope.launch {
-                            delay(350)
-                            startListeningCycle()
-                        }
-                    } else if (errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        _liveCallActive.value = false
-                        _errorMessage.value = "Microphone permission is needed to listen."
+            val prefs = preferences.value
+            val locale: String? = when (prefs.chatLanguage) {
+                ChatLanguage.BENGALI -> "bn-BD"
+                ChatLanguage.HINDI -> "hi-IN"
+                ChatLanguage.MALAY -> "ms-MY"
+                ChatLanguage.ARABIC -> "ar-SA"
+                ChatLanguage.SPANISH -> "es-ES"
+                ChatLanguage.FRENCH -> "fr-FR"
+                ChatLanguage.ENGLISH -> "en-US"
+                ChatLanguage.AUTO -> {
+                    if (prefs.primaryLanguage != PrimaryLanguage.AUTO) {
+                        prefs.primaryLanguage.speechLocale
                     } else {
-                        _statusMessage.value = "Tap Orb to resume listening"
-                        _liveCallActive.value = false
+                        null
                     }
                 }
             }
-        )
+            _statusMessage.value = UiCopy.forLanguage(prefs.primaryLanguage).listeningLabel
+            voiceRecognizer.startListening(
+                languageTag = locale,
+                onResult = { spokenText ->
+                    voiceRetryCount = 0
+                    val detected = LanguageDetector.detectLanguage(spokenText)
+                    _detectedLanguage.value = detected.name
+                    _detectedLocaleTag.value = detected.localeTag
+                    _lastUserTranscript.value = spokenText
+                    sendMessage(spokenText, imageUri = null, speakResponse = true)
+                },
+                onFailure = { errorCode ->
+                    if (_liveCallActive.value && !_isMuted.value && !_isThinking.value && !audioPlayback.isSpeaking.value) {
+                        when (errorCode) {
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                            SpeechRecognizer.ERROR_AUDIO -> {
+                                if (voiceRetryCount < 3) {
+                                    voiceRetryCount++
+                                    val backoff = if (errorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 550L else 320L
+                                    startListeningCycle(delayMs = backoff)
+                                } else {
+                                    voiceRetryCount = 0
+                                    _liveCallActive.value = false
+                                    _statusMessage.value = "Paused after silence — tap Orb to resume"
+                                }
+                            }
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                voiceRetryCount = 0
+                                _liveCallActive.value = false
+                                _errorMessage.value = "Microphone permission is needed to listen."
+                            }
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                                voiceRetryCount = 0
+                                _liveCallActive.value = false
+                                _errorMessage.value = "Speech recognition network error. Check connection and tap Orb."
+                            }
+                            else -> {
+                                voiceRetryCount = 0
+                                _liveCallActive.value = false
+                                _statusMessage.value = "Tap Orb to resume listening"
+                            }
+                        }
+                    }
+                }
+            )
+        }
     }
 
-    fun sendMessage(text: String, imageUri: Uri? = null, speakResponse: Boolean = true) {
+    fun attachDocument(uri: Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val (name, extracted) = withContext(Dispatchers.IO) {
+                var displayName = "document.txt"
+                ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        c.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                }
+                val bytes = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                    val buffer = ByteArray(24 * 1024)
+                    val read = stream.read(buffer)
+                    if (read > 0) buffer.copyOf(read) else ByteArray(0)
+                } ?: ByteArray(0)
+                val decoded = String(bytes, Charsets.UTF_8)
+                    .replace("\u0000", "")
+                    .trim()
+                displayName to decoded.take(12_000)
+            }
+            if (extracted.isBlank()) {
+                _errorMessage.value = "Could not extract readable text from $name."
+            } else {
+                _attachedDocumentName.value = name
+                _attachedDocumentText.value = extracted
+                _actionStatusBanner.value = "Attached document: $name (${extracted.length} chars)"
+            }
+        }
+    }
+
+    fun clearAttachedDocument() {
+        _attachedDocumentName.value = null
+        _attachedDocumentText.value = null
+    }
+
+    fun regenerateLastResponse() {
+        val currentMsgs = messages.value
+        val lastUser = currentMsgs.lastOrNull { it.role == "user" } ?: return
+        val lastMsg = currentMsgs.lastOrNull()
+        viewModelScope.launch {
+            if (lastMsg != null && lastMsg.role == "assistant") {
+                if (preferences.value.privateNoMemoryMode) {
+                    _privateSessionMessages.value = _privateSessionMessages.value.dropLast(1)
+                } else {
+                    repository.deleteMessage(lastMsg.id)
+                }
+            }
+            sendMessage(
+                text = lastUser.chatText,
+                imageUri = lastUser.imageUri?.let { Uri.parse(it) },
+                speakResponse = false,
+                appendUserBubble = false
+            )
+        }
+    }
+
+    fun exportActiveSessionText(format: String = "MARKDOWN"): String {
+        val activeMsgs = messages.value
+        val title = chatSessions.value.firstOrNull { it.id == _activeSessionId.value }?.title ?: "Nehastyle Chat"
+        return when (format.uppercase()) {
+            "JSON" -> {
+                val arr = JSONArray()
+                activeMsgs.forEach { m ->
+                    arr.put(
+                        JSONObject()
+                            .put("role", m.role)
+                            .put("text", m.chatText)
+                            .put("timestamp", m.timestamp)
+                    )
+                }
+                JSONObject()
+                    .put("session", title)
+                    .put("messages", arr)
+                    .toString(2)
+            }
+            "TEXT" -> buildString {
+                appendLine("=== $title ===")
+                activeMsgs.forEach { m ->
+                    appendLine("[${m.role.uppercase()}] ${m.chatText}")
+                    appendLine()
+                }
+            }
+            else -> buildString {
+                appendLine("# $title")
+                appendLine()
+                activeMsgs.forEach { m ->
+                    val speaker = if (m.role == "user") "**You**" else "**Nehastyle AI**"
+                    appendLine("$speaker:")
+                    appendLine(m.chatText)
+                    appendLine()
+                }
+            }
+        }
+    }
+
+    fun sendMessage(
+        text: String,
+        imageUri: Uri? = null,
+        speakResponse: Boolean = true,
+        appendUserBubble: Boolean = true
+    ) {
         val trimmed = text.trim()
-        if (trimmed.isBlank() && imageUri == null) return
+        val docName = _attachedDocumentName.value
+        val docText = _attachedDocumentText.value
+        if (trimmed.isBlank() && imageUri == null && docText.isNullOrBlank()) return
 
         viewModelScope.launch {
+            if (!AiRateLimiter.checkAndRecord(30L)) {
+                _errorMessage.value = "Rate limit protection active. Please wait a few seconds before sending again."
+                return@launch
+            }
             _isThinking.value = true
+            _streamingReplyText.value = null
             _errorMessage.value = null
             _statusMessage.value = "Thinking..."
             voiceRecognizer.stopListening()
@@ -414,24 +581,37 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val isPrivate = prefs.privateNoMemoryMode
 
             val ctx = getApplication<Application>()
-            val userDisplayText = trimmed.ifBlank { "Analyze attached photo" }
-            val sessionId = _activeSessionId.value
-            val userMsg = ChatMessageEntity(
-                id = if (isPrivate) System.currentTimeMillis() else 0L,
-                sessionId = sessionId,
-                role = "user",
-                chatText = userDisplayText,
-                imageUri = imageUri?.toString()
-            )
-            if (isPrivate) {
-                _privateSessionMessages.value = _privateSessionMessages.value + userMsg
+            val baseUserText = trimmed.ifBlank {
+                if (!docName.isNullOrBlank()) "Summarize and analyze $docName" else "Analyze attached photo"
+            }
+            val userDisplayText = if (!docName.isNullOrBlank() && appendUserBubble) {
+                "$baseUserText\n[Document: $docName]"
             } else {
-                repository.addMessage(userMsg)
-                repository.touchSessionWithPreview(sessionId, userDisplayText)
+                baseUserText
+            }
+            val sessionId = _activeSessionId.value
+            if (appendUserBubble) {
+                val userMsg = ChatMessageEntity(
+                    id = if (isPrivate) System.currentTimeMillis() else 0L,
+                    sessionId = sessionId,
+                    role = "user",
+                    chatText = userDisplayText,
+                    imageUri = imageUri?.toString()
+                )
+                if (isPrivate) {
+                    _privateSessionMessages.value = _privateSessionMessages.value + userMsg
+                } else {
+                    repository.addMessage(userMsg)
+                    repository.touchSessionWithPreview(sessionId, userDisplayText)
+                }
             }
 
-            // Immediate Stop All Actions kill switch (works instantaneously offline/online)
-            val immediateCmd = VoiceCommandRouter.matchImmediateCommand(userDisplayText)
+            if (!docText.isNullOrBlank()) {
+                _attachedDocumentName.value = null
+                _attachedDocumentText.value = null
+            }
+
+            val immediateCmd = VoiceCommandRouter.matchImmediateCommand(baseUserText)
             if (immediateCmd is ParsedUiCommand.EmergencyStop) {
                 ScreenAutomationController.emergencyStop()
                 val stopText = "All automated device, pointer, and keyboard actions have been stopped."
@@ -460,6 +640,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         allowDeviceFallback = true,
                         voiceSpeed = prefs.voiceSpeed,
                         voicePitch = prefs.voicePitch,
+                        volume = prefs.voiceVolume,
                         detectedLocaleTag = _detectedLocaleTag.value
                     )
                 }
@@ -492,7 +673,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 null
             }
 
-            // If user gave a direct offline/local UI command and Gemini API key isn't set yet, confirm locally
             if (immediateExecStatus != null && gConfig.apiKey.isBlank()) {
                 val replyText = immediateExecStatus.removePrefix("Pre-executed UI action succeeded: ")
                 _lastAssistantReply.value = replyText
@@ -515,11 +695,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            val shortcutContext = handleVoiceMacroOrClockShortcut(userDisplayText)
+            val shortcutContext = handleVoiceMacroOrClockShortcut(baseUserText)
             val screenAwarenessContext = if (
                 ScreenAutomationController.isAutomationEnabled.value &&
                 !ScreenAutomationController.emergencyStopped.value &&
-                VoiceCommandRouter.isScreenQuery(userDisplayText)
+                VoiceCommandRouter.isScreenQuery(baseUserText)
             ) {
                 ScreenAutomationController.refreshSnapshot()
                 if (bitmap == null && ScreenAutomationController.screenCaptureConsent.value) {
@@ -530,7 +710,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 null
             }
             val promptForGemini = buildString {
-                append(userDisplayText)
+                append(baseUserText)
+                if (!docText.isNullOrBlank()) {
+                    append("\n\n[ATTACHED DOCUMENT ($docName):\n$docText\n]")
+                }
                 if (immediateExecStatus != null) {
                     append("\n\n[PRE_EXECUTED_UI_RESULT: $immediateExecStatus. Do NOT set intent=\"UI_ACTION\" again; confirm this outcome clearly in the user's language.]")
                 }
@@ -542,8 +725,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            val localDetected = LanguageDetector.detectLanguage(userDisplayText)
-            if (userDisplayText.isNotBlank()) {
+            val localDetected = LanguageDetector.detectLanguage(baseUserText)
+            if (baseUserText.isNotBlank()) {
                 _detectedLanguage.value = localDetected.name
                 _detectedLocaleTag.value = localDetected.localeTag
             }
@@ -551,11 +734,80 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val routing = ModelRouter.selectModel(
                 config = gConfig,
                 prefs = prefs,
-                userText = userDisplayText,
-                hasMediaOrDoc = bitmap != null,
+                userText = baseUserText,
+                hasMediaOrDoc = bitmap != null || !docText.isNullOrBlank(),
                 isLiveVoiceTurn = _liveCallActive.value
             )
             _lastRoutingDecision.value = routing
+
+            val shouldStreamChatOnly = !_liveCallActive.value &&
+                immediateCmd == null &&
+                shortcutContext == null &&
+                screenAwarenessContext == null &&
+                !looksLikeDeviceOrAppIntent(baseUserText)
+
+            if (shouldStreamChatOnly) {
+                val streamBuilder = StringBuilder()
+                val streamResult = runCatching {
+                    val sysInst = buildString {
+                        appendLine("You are Nehastyle AI, a flagship, warm, multilingual assistant created by Onik.")
+                        appendLine(prefs.chatLanguage.promptDirective)
+                        if (!prefs.privateNoMemoryMode && prefs.injectMemories && mems.isNotEmpty()) {
+                            appendLine("Known User Memories:")
+                            mems.forEach { appendLine("- [${it.category}] ${it.content}") }
+                        }
+                        if (history.isNotEmpty()) {
+                            appendLine("Recent Context:")
+                            history.takeLast(6).forEach { h ->
+                                appendLine("${h.role}: ${h.chatText.take(300)}")
+                            }
+                        }
+                    }
+                    geminiClient.streamPlainResponse(
+                        apiKey = gConfig.apiKey,
+                        modelId = routing.modelId,
+                        systemInstruction = sysInst,
+                        prompt = promptForGemini,
+                        bitmap = bitmap
+                    ).collect { chunk ->
+                        streamBuilder.append(chunk)
+                        _streamingReplyText.value = streamBuilder.toString()
+                    }
+                }
+                _streamingReplyText.value = null
+                if (streamResult.isSuccess && streamBuilder.toString().isNotBlank()) {
+                    _isThinking.value = false
+                    val finalText = streamBuilder.toString().trim()
+                    _lastAssistantReply.value = finalText
+                    val assistantMsg = ChatMessageEntity(
+                        id = if (isPrivate) System.currentTimeMillis() + 1 else 0L,
+                        sessionId = sessionId,
+                        role = "assistant",
+                        chatText = finalText,
+                        speechText = finalText,
+                        intentSummary = "Streamed • ${routing.modelId.removePrefix("models/")}"
+                    )
+                    if (isPrivate) {
+                        _privateSessionMessages.value = _privateSessionMessages.value + assistantMsg
+                    } else {
+                        repository.addMessage(assistantMsg)
+                    }
+                    if (speakResponse && !_isMuted.value) {
+                        audioPlayback.speak(
+                            text = finalText,
+                            elevenLabsConfig = elConfig,
+                            voiceLanguage = prefs.voiceLanguage,
+                            allowDeviceFallback = prefs.useDeviceTtsFallback,
+                            voiceSpeed = prefs.voiceSpeed,
+                            voicePitch = prefs.voicePitch,
+                            volume = prefs.voiceVolume,
+                            detectedLocaleTag = _detectedLocaleTag.value
+                        )
+                    }
+                    _statusMessage.value = "Ready"
+                    return@launch
+                }
+            }
 
             val result = geminiClient.generateAssistantTurn(
                 apiKey = gConfig.apiKey,
@@ -564,12 +816,22 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 bitmap = bitmap,
                 preferences = prefs,
                 memories = mems,
-                recentHistory = history
+                recentHistory = history,
+                fallbackModels = routing.fallbackModels
             )
 
             _isThinking.value = false
 
             result.onSuccess { ai ->
+                val activeModel = ai.usedModelId.ifBlank { routing.modelId.removePrefix("models/") }
+                val usedFallback = !activeModel.equals(routing.modelId.removePrefix("models/"), ignoreCase = true)
+                if (usedFallback) {
+                    _lastRoutingDecision.value = routing.copy(
+                        modelId = activeModel,
+                        reason = "${routing.reason} (auto-fallback to $activeModel)"
+                    )
+                }
+
                 _lastAssistantReply.value = ai.chatReply
                 val resolvedLangName = ai.detectedLanguage?.takeIf { it.isNotBlank() } ?: localDetected.name
                 _detectedLanguage.value = resolvedLangName
@@ -577,7 +839,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 _detectedLocaleTag.value = replyDetected.localeTag
 
                 val actionSummary = handleAiIntent(ai)
-                val routedTag = if (prefs.smartModelRoutingEnabled) " • ${routing.modelId}" else ""
+                val routedTag = if (prefs.smartModelRoutingEnabled || usedFallback) {
+                    if (usedFallback) "Model: $activeModel (fallback)" else "Model: $activeModel"
+                } else null
                 val assistantMsg = ChatMessageEntity(
                     id = if (isPrivate) System.currentTimeMillis() + 1 else 0L,
                     sessionId = sessionId,
@@ -585,7 +849,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     chatText = ai.chatReply,
                     speechText = ai.speechReply,
                     intentType = ai.intent.takeIf { it != "NONE" },
-                    intentSummary = listOfNotNull(actionSummary, if (routedTag.isNotBlank()) "Model: ${routing.modelId}" else null)
+                    intentSummary = listOfNotNull(actionSummary, routedTag)
                         .joinToString(" • ")
                         .takeIf { it.isNotBlank() }
                 )
@@ -605,7 +869,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
                 if (speakResponse) {
                     _statusMessage.value = "Speaking..."
-                    val effectiveElConfig = if (prefs.dataSaverMode || _deviceResources.value.meteredNetworkActive && prefs.dataSaverMode) {
+                    val effectiveElConfig = if (prefs.dataSaverMode && _deviceResources.value.meteredNetworkActive) {
                         elConfig.copy(apiKey = "")
                     } else {
                         elConfig
@@ -617,12 +881,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         allowDeviceFallback = prefs.useDeviceTtsFallback || prefs.dataSaverMode,
                         voiceSpeed = prefs.voiceSpeed,
                         voicePitch = prefs.voicePitch,
+                        volume = prefs.voiceVolume,
                         detectedLocaleTag = _detectedLocaleTag.value,
                         onError = { msg -> _actionStatusBanner.value = msg },
                         onComplete = {
                             if (_liveCallActive.value && !_isMuted.value && prefs.continuousListening) {
                                 _statusMessage.value = "Listening..."
-                                startListeningCycle()
+                                startListeningCycle(delayMs = 180L)
                             } else {
                                 _liveCallActive.value = false
                                 _statusMessage.value = "Tap the Orb to talk"
@@ -641,6 +906,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun looksLikeDeviceOrAppIntent(text: String): Boolean {
+        val lower = text.lowercase()
+        val triggers = listOf(
+            "open ", "launch ", "whatsapp", "call ", "dial ", "youtube", "music", "play ",
+            "stock ", "ticker", "scroll ", "swipe ", "tap ", "click ", "timer", "alarm"
+        )
+        return triggers.any { lower.contains(it) }
+    }
+
     fun replaySpeech(chatMsg: ChatMessageEntity) {
         viewModelScope.launch {
             val elConfig = settingsRepo.getElevenLabsSnapshot()
@@ -654,10 +928,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 allowDeviceFallback = prefs.useDeviceTtsFallback,
                 voiceSpeed = prefs.voiceSpeed,
                 voicePitch = prefs.voicePitch,
+                volume = prefs.voiceVolume,
                 detectedLocaleTag = detected.localeTag,
                 onError = { _errorMessage.value = it }
             )
         }
+    }
+
+    fun pauseVoicePlayback() {
+        audioPlayback.pauseSpeaking()
+        _statusMessage.value = "Speech paused"
+    }
+
+    fun resumeVoicePlayback() {
+        audioPlayback.resumeSpeaking()
+        _statusMessage.value = "Speaking..."
     }
 
     private suspend fun handleAiIntent(ai: com.example.data.remote.AssistantAiResponse): String? {
@@ -1081,6 +1366,20 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setVoiceVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.0f, 1.0f)
+        audioPlayback.setLiveVolume(clamped)
+        viewModelScope.launch {
+            settingsRepo.updatePreferences { it.copy(voiceVolume = clamped) }
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            settingsRepo.updatePreferences { it.copy(themeMode = mode) }
+        }
+    }
+
     fun applyVoiceTonePreset(speed: Float, pitch: Float, presetLabel: String) {
         viewModelScope.launch {
             settingsRepo.updatePreferences {
@@ -1179,24 +1478,31 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    private fun loadBitmap(uri: Uri): Bitmap? {
-        return try {
+    private suspend fun loadBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+        try {
             val resolver = getApplication<Application>().contentResolver
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(resolver, uri)
                 ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    val maxDim = maxOf(info.size.width, info.size.height)
+                    val maxDim = max(info.size.width, info.size.height)
                     if (maxDim > 1280) {
                         val ratio = 1280f / maxDim.toFloat()
                         decoder.setTargetSize(
-                            (info.size.width * ratio).toInt().coerceAtLeast(1),
-                            (info.size.height * ratio).toInt().coerceAtLeast(1)
+                            (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                            (info.size.height * ratio).roundToInt().coerceAtLeast(1)
                         )
                     }
                 }
             } else {
-                @Suppress("DEPRECATION")
-                MediaStore.Images.Media.getBitmap(resolver, uri)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sampleSize = 1
+                val maxSide = max(bounds.outWidth, bounds.outHeight)
+                while (maxSide / sampleSize > 1280) {
+                    sampleSize *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
             }
         } catch (_: Throwable) {
             _actionStatusBanner.value = "Selected image could not be loaded (missing or too large)."
@@ -1206,6 +1512,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        listeningLaunchJob?.cancel()
         voiceRecognizer.stopListening()
         audioPlayback.release()
     }

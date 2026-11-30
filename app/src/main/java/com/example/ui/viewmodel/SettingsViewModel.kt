@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.ElevenLabsApiClient
 import com.example.data.remote.GeminiApiClient
+import com.example.data.remote.firestore.AppThemeMode
 import com.example.data.security.ApiSettingsRepository
 import com.example.data.security.AssistantPreferences
 import com.example.data.security.ChatLanguage
@@ -26,16 +27,17 @@ import kotlinx.coroutines.launch
 data class ApiSettingsUiState(
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = "21m00Tcm4TlvDq8ikWAM",
-    val elevenLabsVoiceName: String = "Rachel (Female • Warm)",
+    val elevenLabsVoiceName: String = "Rachel (Female • Warm & Natural)",
     val elevenLabsModelId: String = "eleven_multilingual_v2",
     val elevenLabsConnected: Boolean = false,
     val elevenLabsStatus: String = "Not configured",
     val availableVoices: List<ElevenLabsVoicePreset> = DefaultVoices.presets,
+    val voiceGenderFilter: String = "All",
     val isTestingElevenLabs: Boolean = false,
     val isPreviewingVoice: Boolean = false,
 
     val geminiApiKey: String = "",
-    val geminiModelId: String = "gemini-2.5-flash",
+    val geminiModelId: String = DefaultVoices.DEFAULT_GEMINI_MODEL,
     val geminiConnected: Boolean = false,
     val geminiStatus: String = "Not configured",
     val isTestingGemini: Boolean = false,
@@ -90,10 +92,31 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         scheduleAutoSaveElevenLabs()
     }
 
+    fun setVoiceGenderFilter(gender: String) {
+        _uiState.value = _uiState.value.copy(voiceGenderFilter = gender)
+    }
+
     fun selectVoicePreset(preset: ElevenLabsVoicePreset) {
         _uiState.value = _uiState.value.copy(
             elevenLabsVoiceId = preset.voiceId,
             elevenLabsVoiceName = preset.displayName
+        )
+        scheduleAutoSaveElevenLabs()
+    }
+
+    fun selectQuickVoiceProfile(male: Boolean) {
+        val target = if (male) {
+            _uiState.value.availableVoices.firstOrNull { it.gender.equals("Male", ignoreCase = true) }
+                ?: DefaultVoices.presets.first { it.gender == "Male" }
+        } else {
+            _uiState.value.availableVoices.firstOrNull { it.gender.equals("Female", ignoreCase = true) }
+                ?: DefaultVoices.presets.first { it.gender == "Female" }
+        }
+        _uiState.value = _uiState.value.copy(
+            voiceGenderFilter = if (male) "Male" else "Female",
+            elevenLabsVoiceId = target.voiceId,
+            elevenLabsVoiceName = target.displayName,
+            snackbarMessage = "Voice switched to ${target.displayName}"
         )
         scheduleAutoSaveElevenLabs()
     }
@@ -183,6 +206,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 allowDeviceFallback = false,
                 voiceSpeed = prefs.voiceSpeed,
                 voicePitch = prefs.voicePitch,
+                volume = prefs.voiceVolume,
                 onError = { err ->
                     _uiState.value = _uiState.value.copy(
                         isPreviewingVoice = false,
@@ -290,6 +314,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     allowDeviceFallback = prefs.useDeviceTtsFallback,
                     voiceSpeed = prefs.voiceSpeed,
                     voicePitch = prefs.voicePitch,
+                    volume = prefs.voiceVolume,
                     detectedLocaleTag = language.speechLocale
                 )
             }
@@ -366,13 +391,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun updateFastModelId(modelId: String) {
         viewModelScope.launch {
-            repo.updatePreferences { it.copy(fastModelId = modelId.trim().ifBlank { "gemini-2.5-flash-lite" }) }
+            val normalized = DefaultVoices.normalizeGeminiModelId(modelId, DefaultVoices.DEFAULT_FAST_GEMINI_MODEL)
+            repo.updatePreferences { it.copy(fastModelId = normalized) }
         }
     }
 
     fun updateReasoningModelId(modelId: String) {
         viewModelScope.launch {
-            repo.updatePreferences { it.copy(reasoningModelId = modelId.trim().ifBlank { "gemini-2.5-pro" }) }
+            val normalized = DefaultVoices.normalizeGeminiModelId(modelId, DefaultVoices.DEFAULT_REASONING_GEMINI_MODEL)
+            repo.updatePreferences { it.copy(reasoningModelId = normalized) }
         }
     }
 
@@ -398,6 +425,57 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun updateDataSaverMode(enabled: Boolean) {
         viewModelScope.launch {
             repo.updatePreferences { it.copy(dataSaverMode = enabled) }
+        }
+    }
+
+    fun updateThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(themeMode = mode) }
+            _uiState.value = _uiState.value.copy(snackbarMessage = "Theme updated to ${mode.name.lowercase().replaceFirstChar { it.uppercase() }}")
+        }
+    }
+
+    fun updateVoiceVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.0f, 1.0f)
+        audioPlayer.setLiveVolume(clamped)
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(voiceVolume = clamped) }
+        }
+    }
+
+    fun updateNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(notificationsEnabled = enabled) }
+        }
+    }
+
+    fun updateVibrationFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(vibrationFeedbackEnabled = enabled) }
+        }
+    }
+
+    fun updateSmartKeyboardHelperEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(smartKeyboardHelperEnabled = enabled) }
+        }
+    }
+
+    fun updateCloudSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(cloudSyncEnabled = enabled) }
+        }
+    }
+
+    fun updateAutoSaveMemories(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(autoSaveMemories = enabled) }
+        }
+    }
+
+    fun updateInjectMemories(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updatePreferences { it.copy(injectMemories = enabled) }
         }
     }
 

@@ -66,3 +66,19 @@ data class PromptTemplateEntity(
     val templateBody: String,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "verification_checks")
+data class VerificationCheckEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val inputContent: String,
+    val category: String, // Auto | Claim | Link / URL | Message / Offer | Key / Source
+    val verdict: String, // REAL | LIKELY_FAKE | UNVERIFIED
+    val confidenceLabel: String, // High | Medium | Low
+    val detectedType: String,
+    val redFlagsText: String, // newline-separated
+    val positiveSignalsText: String, // newline-separated
+    val reasoning: String,
+    val nextStep: String,
+    val disclaimer: String,
+    val checkedAt: Long = System.currentTimeMillis()
+)
