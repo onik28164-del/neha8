@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Nehastyle AI</string>
+    <string name="assistant_subtitle">AI Assistant</string>
+    <string name="accessibility_service_label">Nehastyle Screen Guide &amp; Control</string>
+    <string name="accessibility_service_description">Allows Nehastyle AI to inspect on-screen UI elements and perform user-approved guided taps, scrolling, app navigation, and text input when enabled. Includes an instant Emergency Stop control.</string>
+</resources>

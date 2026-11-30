@@ -1,0 +1,6 @@
+{
+  "name": "Nehastyle AI",
+  "description": "Futuristic personal AI assistant for Android with real-time voice conversation, ElevenLabs speech, Gemini intelligence, long-term memory, device & call automation, stock market analysis, ethical cybersecurity, and vision.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
